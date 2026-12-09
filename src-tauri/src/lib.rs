@@ -16,7 +16,7 @@ use std::time::Duration;
 use tauri::{Manager, State};
 
 /// GitHub repository used by "Check for updates" and the GitHub button.
-pub const REPO: &str = "TheDoctorTTV/smartplugs";
+pub const REPO: &str = "TheDoctorTTV/thetimevortex-smarthome";
 
 struct AppState {
     dir: PathBuf,
@@ -454,7 +454,7 @@ async fn check_updates() -> Result<UpdateInfo, String> {
     let current = env!("CARGO_PKG_VERSION").to_string();
     let http = reqwest::Client::builder()
         .timeout(Duration::from_secs(10))
-        .user_agent(concat!("Switchboard/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("TheTimeVortex-SmartHome/", env!("CARGO_PKG_VERSION")))
         .build()
         .map_err(|e| e.to_string())?;
     let resp = http
@@ -543,6 +543,21 @@ fn import_share(state: State<'_, AppState>, code: String) -> Result<ShareImport,
     Ok(ShareImport { config, result })
 }
 
+/// The app was called Switchboard (id com.thedoctorttv.switchboard) before it was
+/// renamed. Its config folder is named after the id, so on first launch after the
+/// rename, copy config.json over from the old folder next to the new one.
+/// Desktop only in practice: on Android each app id has its own private storage.
+fn migrate_old_config(dir: &std::path::Path) -> bool {
+    let new = dir.join("config.json");
+    let Some(old) = dir.parent().map(|p| p.join("com.thedoctorttv.switchboard").join("config.json")) else {
+        return false;
+    };
+    if new.exists() || !old.exists() {
+        return false;
+    }
+    std::fs::create_dir_all(dir).is_ok() && std::fs::copy(&old, &new).is_ok()
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default().plugin(tauri_plugin_opener::init());
@@ -552,8 +567,12 @@ pub fn run() {
     builder
         .setup(|app| {
             let dir = app.path().app_config_dir()?;
+            let migrated = migrate_old_config(&dir);
             let cfg = Config::load(&dir);
-            info!("Switchboard v{} started", env!("CARGO_PKG_VERSION"));
+            info!("TheTimeVortex SmartHome v{} started", env!("CARGO_PKG_VERSION"));
+            if migrated {
+                info!("Copied your settings and devices from the old Switchboard folder");
+            }
             info!("Loaded {} device(s)", cfg.devices.len());
             app.manage(AppState {
                 dir,
@@ -581,5 +600,5 @@ pub fn run() {
             import_share,
         ])
         .run(tauri::generate_context!())
-        .expect("error while running Switchboard");
+        .expect("error while running TheTimeVortex SmartHome");
 }

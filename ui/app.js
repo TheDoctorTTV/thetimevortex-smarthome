@@ -290,7 +290,7 @@ async function saveEditor(ev) {
 async function removeEditing() {
   const d = cfg.devices.find((x) => x.id === editingId);
   if (!d) return;
-  if (!(await confirmBox("Remove device?", `"${label(d)}" will be removed from Switchboard. The plug itself is not changed.`, "Remove"))) return;
+  if (!(await confirmBox("Remove device?", `"${label(d)}" will be removed from this app. The plug itself is not changed.`, "Remove"))) return;
   cfg = await invoke("remove_device", { id: d.id });
   delete status[d.id];
   closeEditor();
@@ -409,7 +409,7 @@ async function scanShare() {
   try {
     const perm = await invoke("plugin:barcode-scanner|request_permissions");
     if (perm?.camera !== "granted") {
-      toast("Camera access is needed to scan. Allow it in Settings → Apps → Switchboard → Permissions.", true);
+      toast("Camera access is needed to scan. Allow it in Settings → Apps → TheTimeVortex SmartHome → Permissions.", true);
       return;
     }
   } catch (e) {
@@ -500,7 +500,7 @@ async function checkUpdates(quiet) {
     pill.lastElementChild.textContent = u.newer ? `Update available · ${u.latest}` : `Up to date · v${u.current}`;
     pill.dataset.url = u.url;
     $("#about-checked").textContent = `Today, ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
-    if (u.newer) toast(`Switchboard ${u.latest} is available. See About.`);
+    if (u.newer) toast(`TheTimeVortex SmartHome ${u.latest} is available. See About.`);
     else if (!quiet) toast("You're on the latest version");
   } catch (e) {
     if (!quiet) toast(errText(e), true);
@@ -646,7 +646,7 @@ function demoInvoke(cmd, args = {}) {
     },
     on: { eb1a2b3c4d5e6f7a8b9c0d: true, eb9f8e7d6c5b4a3f2e1d0c: false },
     logs: [
-      { time: "12:04:28", level: "INFO", message: "Switchboard v0.1.0 started (demo mode)" },
+      { time: "12:04:28", level: "INFO", message: "TheTimeVortex SmartHome v0.1.0 started (demo mode)" },
       { time: "12:04:29", level: "INFO", message: "Loaded 3 device(s)" },
       { time: "12:04:31", level: "WARN", message: "Fish Tank: No IP address yet. Use Scan network on the Devices tab." },
     ],
@@ -661,7 +661,7 @@ function demoInvoke(cmd, args = {}) {
   };
   switch (cmd) {
     case "get_config": return Promise.resolve(clone(D.cfg));
-    case "app_info": return Promise.resolve({ version: "0.1.0", repo: "TheDoctorTTV/smartplugs", config_dir: "~/.config/com.thedoctorttv.switchboard", platform: "linux" });
+    case "app_info": return Promise.resolve({ version: "0.1.0", repo: "TheDoctorTTV/thetimevortex-smarthome", config_dir: "~/.config/com.thetimevortex.smarthome", platform: "linux" });
     case "save_settings": D.cfg.settings = args.settings; return Promise.resolve(clone(D.cfg));
     case "device_status": return wait(500).then(() => st(args.id));
     case "set_power": D.on[args.id] = args.on; return wait(400).then(() => st(args.id));

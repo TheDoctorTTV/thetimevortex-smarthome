@@ -1,4 +1,4 @@
-# Switchboard
+# TheTimeVortex SmartHome
 
 Turn your **Smart Life / Tuya** smart plugs on and off straight over your Wi-Fi.
 After a one-time setup, nothing goes through the cloud.
@@ -26,11 +26,11 @@ has to be fetched once from Tuya's developer cloud:
 3. In the project, go to **Devices → Link App Account → Add App Account**, then
    scan the QR code with Smart Life (Me tab → scan icon, top right).
 4. Copy the **Access ID** and **Access Secret** from the project's Overview page.
-5. In Switchboard, go to **Devices → Import from Tuya cloud**. Paste both values,
+5. In TheTimeVortex SmartHome, go to **Devices → Import from Tuya cloud**. Paste both values,
    pick your region and enter one plug's device ID (Smart Life → open the plug →
    ✎ → Device Information → Virtual ID). Then press **Import devices**.
 
-Switchboard imports every device on the account, then scans your network to
+TheTimeVortex SmartHome imports every device on the account, then scans your network to
 find each one's IP address. The Access Secret is never saved.
 
 > If a plug is removed and paired again in Smart Life, its local key changes.
@@ -44,12 +44,12 @@ example from `tinytuya wizard`).
 The app is built with [Tauri 2](https://tauri.app). The Rust backend is in
 `src-tauri/` and the HTML/CSS/JS UI is in `ui/`. All three platforms build from Linux:
 
-| Script               | Output                                                     |
-|----------------------|------------------------------------------------------------|
-| `./build-linux.sh`   | `dist/Switchboard-<ver>-x86_64.AppImage`                   |
-| `./build-windows.sh` | `dist/Switchboard-<ver>.exe` (portable, no installer)        |
-| `./build-android.sh` | `dist/Switchboard-<ver>.apk` (signed)                      |
-| `./build-all.sh`     | All three of the above, one after another                  |
+| Script               | Output                                                            |
+|----------------------|-------------------------------------------------------------------|
+| `./build-linux.sh`   | `dist/TheTimeVortex-SmartHome-<ver>-x86_64.AppImage`              |
+| `./build-windows.sh` | `dist/TheTimeVortex-SmartHome-<ver>.exe` (portable, no installer) |
+| `./build-android.sh` | `dist/TheTimeVortex-SmartHome-<ver>.apk` (signed)                 |
+| `./build-all.sh`     | All three of the above, one after another                         |
 
 Each script checks its prerequisites and prints the command to install
 anything missing for your distro (Arch, Debian/Ubuntu or Fedora). The one-time

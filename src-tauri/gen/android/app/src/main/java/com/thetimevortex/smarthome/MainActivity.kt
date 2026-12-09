@@ -1,4 +1,4 @@
-package com.thedoctorttv.switchboard
+package com.thetimevortex.smarthome
 
 import android.content.pm.PackageManager
 import android.os.Build

@@ -1,4 +1,4 @@
-# Switchboard: Docs
+# TheTimeVortex SmartHome: Docs
 
 ## UI layout
 
@@ -65,7 +65,7 @@ finds nothing and the plugs can't be switched.
 - `MainActivity.kt` (same folder tree) asks for it on launch, only on
   Android 17+ and only while it isn't granted yet.
 
-If it was denied: Settings → Apps → Switchboard → Permissions → Nearby
+If it was denied: Settings → Apps → TheTimeVortex SmartHome → Permissions → Nearby
 devices → Allow.
 
 `src-tauri/gen/android/` was created by `cargo tauri android init`, which
@@ -75,7 +75,7 @@ and running init again loses these edits.
 ## Sharing devices between installs
 
 **Devices → Share with another device** copies the device list (names, IDs,
-local keys, IPs, protocol, switch data point) to Switchboard on another phone
+local keys, IPs, protocol, switch data point) to TheTimeVortex SmartHome on another phone
 or computer. Nothing goes over the network: the data travels as a code.
 Settings such as the theme are not shared.
 
@@ -118,3 +118,25 @@ QR is left out and only the text code is shown.
   the app crashes on the first camera frame (`NoSuchMethodException … <init>`
   in logcat, then a `NullPointerException`). The build picks up every `.pro`
   file in `app/`.
+
+## Name and app ID
+
+The app is **TheTimeVortex SmartHome**, with the app ID
+`com.thetimevortex.smarthome`. It used to be called Switchboard
+(`com.thedoctorttv.switchboard`).
+
+- **Desktop:** the config folder is named after the app ID
+  (`~/.config/com.thetimevortex.smarthome` on Linux). On first launch,
+  `migrate_old_config` in `lib.rs` copies `config.json` from the old
+  `com.thedoctorttv.switchboard` folder next to it, if there is one. The old
+  folder is left in place.
+- **Android:** a new app ID is a different app to Android, so it installs next
+  to the old one instead of updating it, and can't read the old one's data.
+  Move the devices over with a share code, then uninstall the old app.
+- The Kotlin package folder is
+  `src-tauri/gen/android/app/src/main/java/com/thetimevortex/smarthome/`.
+- The release signing key's alias is still `switchboard`. It's only a label
+  inside `android-keystore/`, and changing it would break signing.
+- App icons are generated from `src-tauri/app-icon.png` with
+  `cargo tauri icon src-tauri/app-icon.png`; the UI uses a 256 px copy in
+  `ui/icon.png`.

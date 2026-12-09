@@ -1,5 +1,5 @@
 [package]
-name = "switchboard"
+name = "thetimevortex-smarthome"
 version = "0.1.0"
 description = "Local control for Tuya / Smart Life smart plugs"
 authors = ["TheDoctorTTV"]
@@ -7,7 +7,7 @@ edition = "2021"
 
 [lib]
 # staticlib/cdylib are needed for the Android build.
-name = "switchboard_lib"
+name = "thetimevortex_smarthome_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]

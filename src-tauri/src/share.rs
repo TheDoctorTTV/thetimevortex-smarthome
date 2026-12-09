@@ -47,7 +47,7 @@ pub fn decode(code: &str) -> Result<Vec<Device>, String> {
     let code: String = code.chars().filter(|c| !c.is_whitespace()).collect();
     let body = code
         .strip_prefix(PREFIX)
-        .ok_or("That isn't a Switchboard share code (it should start with SB1:)")?;
+        .ok_or("That isn't a TheTimeVortex SmartHome share code (it should start with SB1:)")?;
     let json = URL_SAFE_NO_PAD
         .decode(body.trim_end_matches('='))
         .map_err(|_| "The share code is damaged or incomplete. Copy it again.")?;

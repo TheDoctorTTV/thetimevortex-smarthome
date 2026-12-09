@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Cross-build the Windows app from Linux  ->  dist/Switchboard-<version>.exe
+# Cross-build the Windows app from Linux  ->  dist/TheTimeVortex-SmartHome-<version>.exe
 # A single portable exe: no installer. It uses the WebView2 runtime that ships
 # with Windows 10/11.
 set -euo pipefail
@@ -29,7 +29,7 @@ if ! cargo tauri --version >/dev/null 2>&1; then
 fi
 
 # ---------------------------------------------------------------- build
-say "Building Switchboard $VERSION for Windows…"
+say "Building TheTimeVortex SmartHome $VERSION for Windows…"
 # cargo-xwin downloads the MSVC CRT + Windows SDK headers on first use (license accepted here).
 export XWIN_ACCEPT_LICENSE=1
 cargo tauri build --runner cargo-xwin --target "$TARGET" --no-bundle
@@ -37,8 +37,8 @@ cargo tauri build --runner cargo-xwin --target "$TARGET" --no-bundle
 # ---------------------------------------------------------------- collect
 mkdir -p dist
 rel="src-tauri/target/$TARGET/release"
-exe=$(ls -t "$rel"/switchboard.exe "$rel"/Switchboard.exe 2>/dev/null | head -1 || true)
+exe=$(ls -t "$rel"/thetimevortex-smarthome.exe 2>/dev/null | head -1 || true)
 [[ -n "$exe" ]] || fail "Build finished but no .exe was found."
-out="dist/Switchboard-${VERSION}.exe"
+out="dist/TheTimeVortex-SmartHome-${VERSION}.exe"
 cp -f "$exe" "$out"
 say "Done: $out"

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the Linux AppImage  ->  dist/Switchboard-<version>-x86_64.AppImage
+# Build the Linux AppImage  ->  dist/TheTimeVortex-SmartHome-<version>-x86_64.AppImage
 set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")"
 
@@ -17,7 +17,7 @@ if ! cargo tauri --version >/dev/null 2>&1; then
 fi
 
 # ---------------------------------------------------------------- build
-say "Building Switchboard $VERSION for Linux (AppImage)…"
+say "Building TheTimeVortex SmartHome $VERSION for Linux (AppImage)…"
 # linuxdeploy ships an old 'strip' that chokes on binaries from current Arch toolchains.
 export NO_STRIP=true
 # Lets linuxdeploy run without FUSE.
@@ -28,7 +28,7 @@ cargo tauri build --bundles appimage
 mkdir -p dist
 src=$(ls -t src-tauri/target/release/bundle/appimage/*.AppImage 2>/dev/null | head -1)
 [[ -n "$src" ]] || fail "Build finished but no AppImage was found."
-out="dist/Switchboard-${VERSION}-x86_64.AppImage"
+out="dist/TheTimeVortex-SmartHome-${VERSION}-x86_64.AppImage"
 cp -f "$src" "$out"
 chmod +x "$out"
 say "Done: $out"

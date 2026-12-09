@@ -1,4 +1,4 @@
-/* Switchboard — based on the house design template. */
+/* TheTimeVortex SmartHome — based on the house design template. */
 
 /* ------------------------------------------------------------ themes */
 [data-theme="amethyst"] { --bg:#35233f; --deep:#2a1a33; --accent:#a21cf0; --accent2:#6a21c4; --tile:#3d2a4a; }
@@ -46,12 +46,8 @@ a { color: var(--text); }
   display: flex; flex-direction: column; padding: 22px 14px;
 }
 .brand { display: flex; align-items: center; gap: 11px; padding: 0 6px 22px; }
-.brand-icon {
-  width: 38px; height: 38px; border-radius: 12px; display: grid; place-items: center; flex: none;
-  background: linear-gradient(160deg, color-mix(in srgb, var(--accent) 85%, #fff), var(--accent2)); box-shadow: var(--shadow);
-}
-.brand-icon svg { width: 20px; height: 20px; stroke: #fff; fill: none; stroke-width: 2.6; stroke-linecap: round; }
-.brand-name { font-size: 16px; font-weight: 600; }
+.brand-icon { width: 44px; height: 44px; flex: none; object-fit: contain; }
+.brand-name { font-size: 15px; font-weight: 600; line-height: 1.2; }
 .ver { font-size: 11px; color: var(--muted); }
 
 .tabs { display: flex; flex-direction: column; gap: 6px; }
@@ -219,7 +215,7 @@ select option { background: var(--deep); }
 .empty p { margin: 6px 0; }
 .empty .btn { margin-top: 14px; }
 .empty-icon { width: 56px; height: 56px; margin: 0 auto 10px; border-radius: 50%; background: var(--tile); display: grid; place-items: center; }
-.empty-icon svg, .app-icon svg { width: 26px; height: 26px; stroke: #fff; fill: none; stroke-width: 2.4; stroke-linecap: round; }
+.empty-icon svg { width: 26px; height: 26px; stroke: #fff; fill: none; stroke-width: 2.4; stroke-linecap: round; }
 
 /* ------------------------------------------------------------ devices */
 .dev-list { display: flex; flex-direction: column; gap: 10px; }
@@ -304,12 +300,7 @@ html.scanning .app, html.scanning .modal { visibility: hidden; }
 
 /* ------------------------------------------------------------ about */
 .about { text-align: center; padding-top: 34px; display: flex; flex-direction: column; align-items: center; }
-.app-icon {
-  width: 76px; height: 76px; border-radius: 20px; display: grid; place-items: center;
-  background: linear-gradient(160deg, color-mix(in srgb, var(--accent) 85%, #fff), var(--accent2));
-  box-shadow: var(--shadow);
-}
-.app-icon svg { width: 38px; height: 38px; stroke-width: 2.6; }
+.app-icon { width: 120px; height: 120px; object-fit: contain; }
 .about h2 { margin: 12px 0 6px; font-size: 22px; font-weight: 600; }
 .about p { margin: 0 0 12px; font-size: 13px; }
 .info-card { margin: 20px 0 22px; width: min(420px, 100%); background: var(--deep); border-radius: 12px; padding: 8px 16px; font-size: 12px; }

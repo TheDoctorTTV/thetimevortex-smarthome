@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build a signed Android APK  ->  dist/Switchboard-<version>.apk
+# Build a signed Android APK  ->  dist/TheTimeVortex-SmartHome-<version>.apk
 #
 # First run sets things up: Android SDK + NDK (in ~/Android/Sdk unless
 # ANDROID_HOME is set), Rust Android targets, the Tauri Android project, and a
@@ -83,7 +83,7 @@ if [[ ! -d src-tauri/gen/android ]]; then
 fi
 
 # ---------------------------------------------------------------- build
-say "Building Switchboard $VERSION for Android…"
+say "Building TheTimeVortex SmartHome $VERSION for Android…"
 cargo tauri android build --apk --target "${TAURI_TARGETS[@]}"
 
 unsigned=$(ls -t src-tauri/gen/android/app/build/outputs/apk/universal/release/*.apk 2>/dev/null | head -1)
@@ -99,7 +99,7 @@ if [[ ! -f "$KS" ]]; then
   pass=$(head -c 24 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 24)
   keytool -genkeypair -keystore "$KS" -alias switchboard -keyalg RSA -keysize 4096 \
     -validity 36500 -storepass "$pass" -keypass "$pass" \
-    -dname "CN=Switchboard, O=TheDoctorTTV" >/dev/null
+    -dname "CN=TheTimeVortex SmartHome, O=TheDoctorTTV" >/dev/null
   printf 'storePassword=%s\nkeyAlias=switchboard\n' "$pass" >"$KS_PROPS"
   chmod 600 "$KS" "$KS_PROPS"
 fi
@@ -108,7 +108,7 @@ pass=$(grep '^storePassword=' "$KS_PROPS" | cut -d= -f2-)
 mkdir -p dist
 aligned=$(mktemp --suffix=.apk)
 "$BT/zipalign" -p -f 4 "$unsigned" "$aligned"
-out="dist/Switchboard-${VERSION}.apk"
+out="dist/TheTimeVortex-SmartHome-${VERSION}.apk"
 "$BT/apksigner" sign --ks "$KS" --ks-key-alias switchboard --ks-pass "pass:$pass" --out "$out" "$aligned"
 rm -f "$aligned" "$out.idsig"
 say "Done: $out"
