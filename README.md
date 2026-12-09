@@ -75,9 +75,3 @@ signed with the same key.
 To preview just the UI in a browser with demo data, serve the `ui/` folder
 (for example `python3 -m http.server -d ui 5174`). Without the Tauri backend,
 the page falls back to a built-in demo.
-
-## Changing the name, version or GitHub repo
-
-- Name, version and identifier: `src-tauri/tauri.conf.json` (keep `version` in
-  sync with `src-tauri/Cargo.toml`)
-- Repository used by *Check for updates*: `REPO` in `src-tauri/src/lib.rs`
