@@ -64,14 +64,10 @@ sudo apt install libwebkit2gtk-4.1-dev build-essential pkg-config curl wget file
 sudo dnf install webkit2gtk4.1-devel gcc gcc-c++ make pkgconf-pkg-config curl wget file openssl-devel libappindicator-gtk3-devel librsvg2-devel libxdo-devel clang lld llvm unzip java-21-openjdk-devel
 ```
 
-The Windows build is a single portable `.exe`, with no installer. It uses the
+The Windows build is a single portable `.exe`. It uses the
 WebView2 runtime that ships with Windows 10 and 11.
 
 On first run, `build-android.sh` downloads the Android SDK and NDK into
 `~/Android/Sdk` (it asks first) and creates a signing key in
 `android-keystore/`. **Back that folder up.** Android only installs updates
 signed with the same key.
-
-To preview just the UI in a browser with demo data, serve the `ui/` folder
-(for example `python3 -m http.server -d ui 5174`). Without the Tauri backend,
-the page falls back to a built-in demo.
