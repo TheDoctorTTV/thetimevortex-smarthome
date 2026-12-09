@@ -1,6 +1,6 @@
 [package]
 name = "thetimevortex-smarthome"
-version = "0.1.0"
+version = "0.2.0"
 description = "Local control for Tuya / Smart Life smart plugs"
 authors = ["TheDoctorTTV"]
 edition = "2021"
@@ -18,7 +18,14 @@ tauri = { version = "2", features = [] }
 tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tokio = { version = "1", features = ["net", "time", "sync", "io-util", "macros", "rt-multi-thread"] }
+tokio = { version = "1", features = [
+    "net",
+    "time",
+    "sync",
+    "io-util",
+    "macros",
+    "rt-multi-thread",
+] }
 aes = "0.8"
 aes-gcm = "0.10"
 hmac = "0.12"
@@ -27,11 +34,20 @@ md-5 = "0.10"
 crc32fast = "1"
 hex = "0.4"
 rand = "0.8"
-chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+chrono = { version = "0.4", default-features = false, features = [
+    "clock",
+    "std",
+] }
 if-addrs = "0.13"
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+reqwest = { version = "0.12", default-features = false, features = [
+    "json",
+    "rustls-tls",
+] }
 base64 = "0.22"
-qrcode = { version = "0.15", default-features = false, features = ["std", "svg"] }
+qrcode = { version = "0.15", default-features = false, features = [
+    "std",
+    "svg",
+] }
 
 # Camera QR scanner for "Scan share code" (phones only).
 [target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
