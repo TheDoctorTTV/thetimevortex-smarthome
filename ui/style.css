@@ -415,3 +415,50 @@ html.scanning .app, html.scanning .modal { visibility: hidden; }
   .console { height: 52vh; }
   .toast { bottom: calc(90px + env(safe-area-inset-bottom)); }
 }
+
+/* a button sitting in a form field's spot (Kasa "Look up by IP") */
+.field-btn { width: 100%; height: 30px; justify-content: center; }
+
+/* scan results: protocol tag, "Saved" label, "Add all" row */
+.scan-results .tag { color: var(--faint); font-size: 11.5px; margin-left: 4px; white-space: nowrap; }
+.scan-results .saved { color: var(--faint); font-size: 11.5px; padding: 0 6px; }
+.scan-results .r.all { border-bottom: 1px solid var(--line); }
+.scan-results .btn { height: 28px; padding: 0 14px; }
+/* ------------------------------------------------------------ light panel
+   Opened from a light's tile. Sliders show what they control in their track. */
+.plug.has-light { cursor: pointer; }
+.plug-icon.lit { background: color-mix(in srgb, var(--lamp) 40%, transparent); border-color: var(--lamp); }
+
+.modal-card.light-card { width: min(440px, 100%); }
+.light-head { display: flex; align-items: center; gap: 12px; margin-bottom: 18px; }
+.light-head h3 { flex: 1; margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lamp-dot { width: 22px; height: 22px; border-radius: 50%; flex: none; border: 2px solid rgba(255,255,255,.35); }
+
+.lp-row { margin-bottom: 16px; }
+.lp-label { display: flex; justify-content: space-between; font-size: 12px; margin-bottom: 8px; color: var(--muted); }
+.lp-label b { color: var(--text); font-weight: 600; }
+
+.mode-tabs { display: flex; gap: 8px; margin: 4px 0 16px; }
+.mode-tabs .pill { flex: 1; }
+
+.slider {
+  -webkit-appearance: none; appearance: none; width: 100%; height: 14px; border-radius: var(--radius);
+  outline: none; cursor: pointer; margin: 0; box-shadow: inset 0 0 0 1px var(--line);
+}
+.slider::-webkit-slider-thumb {
+  -webkit-appearance: none; width: 24px; height: 24px; border-radius: 50%;
+  background: #fff; border: 3px solid var(--deep); box-shadow: var(--shadow);
+}
+.slider::-moz-range-thumb { width: 18px; height: 18px; border-radius: 50%; background: #fff; border: 3px solid var(--deep); box-shadow: var(--shadow); }
+.slider:focus-visible { box-shadow: 0 0 0 2px rgba(255,255,255,.4); }
+.slider.bright { background: linear-gradient(90deg, #222, #fff); }
+.slider.temp { background: linear-gradient(90deg, var(--warm, #ffa64d), var(--cool, #e6eeff)); }
+.slider.hue { background: linear-gradient(90deg, hsl(0 100% 50%), hsl(60 100% 50%), hsl(120 100% 50%), hsl(180 100% 50%), hsl(240 100% 50%), hsl(300 100% 50%), hsl(360 100% 50%)); }
+.slider.sat { background: linear-gradient(90deg, #fff, hsl(var(--hue, 0) 100% 50%)); }
+
+.presets { display: flex; gap: 12px; }
+.preset {
+  width: 40px; height: 40px; border-radius: 50%; cursor: pointer; background: var(--c);
+  border: 2px solid rgba(255,255,255,.35); box-shadow: var(--shadow); transition: transform .1s;
+}
+.preset:hover { transform: scale(1.08); }

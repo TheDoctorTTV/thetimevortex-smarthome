@@ -34,8 +34,11 @@ every platform. CSS rearranges it based on the screen width:
   - The **banner** above the tiles shows how many devices are on, the power
     draw and the last refresh, tinted with the theme accent. Reachability is
     shown by the online pill.
-  - Each device gets a tile with an outlet badge (top left), a power button
-    (top right), and the name and state at the bottom. Tiles are a fixed
+  - Each device gets a tile with a badge (top left: an outlet, or a bulb for
+    lights), a power button (top right), and the name and state at the
+    bottom. A light that's on tints its badge with its current color and shows
+    its brightness ("On · 70 %"). Tapping a light's tile (anywhere but ⏻)
+    opens the [light panel](#light-panel). Tiles are a fixed
     200 px wide (`justify-content: center`), so a few devices sit in the middle
     instead of filling the left side. On mobile, tiles are two per row at full
     width.
@@ -97,6 +100,7 @@ device starts with none, and the user picks one in the editor.
 | Value | Talks to | Code |
 |---|---|---|
 | `tuya` | Tuya / Smart Life devices, local protocol 3.3 to 3.5 | `tuya.rs` |
+| `kasa` | TP-Link Kasa devices on the older local protocol (TCP 9999) | `kasa.rs` |
 | empty | Nothing yet. The tile says "Choose this device's protocol". | |
 
 The known values are `PROTOCOLS` in `src-tauri/src/config.rs`, and the
@@ -128,15 +132,103 @@ chose:
 - **Tuya cloud import:** adds devices as `tuya`, and sets `tuya` on matching
   devices with an empty protocol.
 - **Network scan:** a Tuya discovery broadcast naming a device's ID sets
-  `tuya` if it was empty. Only `tuya` devices take part in matching keys to
-  unknown IPs.
-- **Scan results' Add button:** the scan only finds Tuya devices so far, so
-  the editor opens with `tuya` already picked.
+  `tuya` if it was empty, and a Kasa reply with a device's ID sets `kasa`.
+  Only `tuya` devices take part in matching keys to unknown IPs.
+- **Scan results:** each result says which protocol answered, so **Add**
+  saves Kasa devices as `kasa` and opens the editor with `tuya` picked for
+  Tuya ones. See [Scanning](#scanning).
+
+`talk()` in `lib.rs` checks the protocol and hands off to `talk_tuya` or
+`talk_kasa`. Both return the same `DeviceStatus`, so the UI doesn't care
+which protocol answered. `DeviceStatus` also has `model` (Kasa's model name,
+shown on the tile) and `kind` (`bulb`, `strip` or `plug`; bulbs and strips get
+a bulb icon instead of the outlet).
 
 **Editor.** The Protocol dropdown comes first. "Choose…" is only listed while
 nothing is chosen. Fields with `data-only="<protocol>"` show only for that
 protocol, so Local key, Tuya version and Switch data point appear once Tuya is
 picked. `save_device` refuses an empty or unknown protocol.
+
+## Kasa devices
+
+`src-tauri/src/kasa.rs` talks to TP-Link Kasa devices over their older
+local protocol. No TP-Link account or key is needed.
+
+**Wire format.** JSON, scrambled with an autokey XOR cipher (first key 171).
+Encrypting carries each *output* byte forward as the next key, decrypting
+carries each *input* byte. Over TCP (port 9999) every message starts with a
+4-byte big-endian length; over UDP (discovery) it doesn't. The app opens one
+TCP connection per request, with a 5 s timeout.
+
+| Request | Used for |
+|---|---|
+| `{"system":{"get_sysinfo":{}}}` | ID (`deviceId`), name (`alias`), model, on/off |
+| `smartlife.iot.smartbulb.lightingservice` → `transition_light_state {on_off, transition_period: 0}` | Switching bulbs (KL/LB series) |
+| `smartlife.iot.lightStrip` → `set_light_state {on_off, transition: 0}` | Switching light strips (KL400/KL430) |
+| `system` → `set_relay_state {state}` | Switching plugs and switches |
+
+The kind is read from `get_sysinfo`: `light_state` means a bulb, plus
+`length` means a strip, and `relay_state` means a plug. A reply with
+`children` is a power strip with several outlets, which would need each
+outlet addressed separately. It isn't supported yet and shows an error.
+
+**Switching.** `talk_kasa` reads `get_sysinfo` first and checks that its
+`deviceId` is the device the user tapped. Routers hand out IPs again, so the
+same address can later belong to another bulb, and the app must never switch
+the wrong one. It then sends the on/off request and reads `get_sysinfo`
+again for the real state.
+
+**Adding one.** In the editor, pick Kasa, type the IP and press **Look up by
+IP** (`kasa_lookup`). It fills in the device ID and, if empty, the name from
+the Kasa app. Usually easier: ＋ → **Scan network**, then **Add** or **Add
+all** (see [Scanning](#scanning)).
+
+**Gotchas.**
+- A bulb that's off reports only `on_off: 0` in `light_state`; its
+  brightness and color are in `dft_on_state` instead. `parse_light` reads
+  whichever is there, so the panel shows the setting the bulb comes back on
+  with.
+- Kasa devices on newer firmware use an encrypted protocol (KLAP, HTTP on
+  port 80) that needs the TP-Link login. Those don't answer on 9999 and
+  aren't supported.
+- The tested bulbs (KL125(US), firmware 1.1.1) answer the old protocol
+  without any login.
+
+## Light panel
+
+Lights (Kasa bulbs and strips so far) report a `light` object in their
+`DeviceStatus`, and tapping their tile opens a panel (`#light-modal`,
+`renderLightPanel` in `app.js`):
+
+| Control | Shown when | Sends (`set_light`) |
+|---|---|---|
+| ⏻ | always | `set_power` |
+| Brightness 1–100 % | `dimmable` | `{brightness}` |
+| White / Color tabs | the light can do both | the other tab's current slider value |
+| Warm ↔ cool, `temp_min`–`temp_max` K | `temp`, White tab | `{color_temp}` |
+| Color (hue 0–360°) and Saturation | `color`, Color tab | `{hue, saturation}` |
+| Favourites | the bulb has saved presets | that preset's brightness + white or color |
+
+- Sliders update their label while dragging and send **one** request when
+  released (`change`, not `input`). A request per pixel of dragging would
+  flood the bulb.
+- Every change also turns the light on, like the Kasa app. The fade is 300 ms.
+- **Color vs. white:** Kasa bulbs are in white mode when `color_temp` is
+  above 0, and in color mode when it's 0. `set_light` sends `color_temp: 0`
+  together with hue/saturation; without it the bulb ignores the color.
+  Coming from white, the stored saturation is usually 0 (which looks white),
+  so a color change without a saturation uses 100 %.
+- **Temperature range:** bulbs don't report it, so `temp_range` in `kasa.rs`
+  looks it up by model (KL125: 2500–6500 K, KL130: 2500–9000 K, …), with
+  2500–6500 K for unknown models. Values outside it are clamped.
+- Brightness is clamped to at least 1 %, since 0 % looks off while the bulb
+  says it's on.
+- **Favourites** are the 4 `preferred_state` entries from `get_sysinfo`,
+  the same presets the Kasa app shows.
+- Swatches and the badge tint are approximations: white uses a kelvin→RGB
+  curve fit, color uses HSL.
+- Tuya devices don't have brightness or color in the app yet; `set_light`
+  answers with an error for them.
 
 ## Build scripts
 
@@ -210,6 +302,42 @@ devices → Allow.
 `setup-deps.sh` only runs when the folder is missing. Deleting the folder
 and running init again loses these edits.
 
+## Scanning
+
+**Scan network** (＋ on Home, `scan_network` in `lib.rs`, helpers in
+`scan.rs`) runs these at the same time and takes about 6 s:
+
+| Part | Finds |
+|---|---|
+| Listen for Tuya broadcasts on UDP 6666/6667/7000 (6 s) | Tuya devices that announce themselves: ID, IP, protocol version |
+| Send Kasa's `get_sysinfo` as a UDP broadcast to port 9999 (3 s) | Kasa devices: ID, name, model, IP |
+| TCP sweep of the LAN for ports 6668 (Tuya) and 9999 (Kasa) | Devices whose broadcasts didn't get through |
+
+Then:
+- Each IP with 9999 open whose Kasa device didn't answer the broadcast is
+  asked over TCP who it is (`kasa_identify`, 16 at a time). On this
+  developer's Linux PC the broadcast gets **no** replies: ufw drops them,
+  because they come back from the bulb's own IP and not the broadcast address
+  the request went to. The sweep finds all of them anyway.
+- Tuya devices with a key but no known IP are matched to unidentified 6668
+  IPs by trying their key (unchanged).
+- Saved Kasa devices are matched by ID, and a moved one gets its new IP.
+
+The sweep covers each private LAN up to a /22 (1022 addresses), both ports
+in one pass with 256 connections at a time and a 700 ms timeout. Virtual
+interfaces (Docker, Tailscale, VPNs) are skipped. The Kasa broadcast goes to
+255.255.255.255 and to each LAN's own broadcast address.
+
+**Results.** Each `Found` has `protocol`, `id`, `name` (the saved name, or
+the name from the Kasa app), `version` (Tuya), `model` (Kasa) and `saved`.
+The Add sheet lists them by IP:
+- **Saved** devices are labelled as such.
+- **Add** on a Kasa device saves it at once; it said everything the app
+  needs. With 2 or more new Kasa devices, **Add all** saves them one at a
+  time (each save rewrites the config).
+- **Add** on a Tuya device opens the editor with the IP (and ID, if its
+  broadcast gave one) filled in, because it still needs a local key.
+
 ## Automatic network scans
 
 Routers can give a plug a new IP when its DHCP lease renews or it reconnects,
@@ -221,7 +349,7 @@ doing it. That scan matches devices by ID, so it saves each moved plug's new IP.
 |---|---|---|---|
 | Scan the network automatically | `auto_scan` | off | Scans on a timer. |
 | Scan every | `auto_scan_interval` (minutes) | 60 | 5, 15, 30, 60, 360, 720 or 1440. Disabled while the toggle is off. |
-| Scan when a device can't be reached | `scan_on_failure` | on | After a refresh of all devices, if any device that has a local key is offline, scans once and re-checks only the devices whose IP changed. |
+| Scan when a device can't be reached | `scan_on_failure` | on | After a refresh of all devices, if any reachable-in-principle device is offline (a Kasa device, or a Tuya one with a local key), scans once and re-checks only the devices whose IP changed. |
 
 How it runs (all in `ui/app.js`):
 

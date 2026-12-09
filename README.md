@@ -14,6 +14,7 @@ Runs on **Windows**, **Linux** (AppImage) and **Android**.
 - **Scan network** finds your devices' IP addresses automatically
 - One-time **import from the Tuya cloud** fetches every Tuya device's ID and local key
 - Supports Tuya local protocol **3.3, 3.4 and 3.5** (detected automatically)
+- Supports **TP-Link Kasa** bulbs, light strips and plugs on their local protocol (no login needed), with brightness, white temperature and color for lights
 - 10 color themes and auto-refresh
 
 ## Setting up your plugs

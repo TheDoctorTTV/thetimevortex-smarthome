@@ -268,7 +268,7 @@
           <p class="muted">Control your smart home devices over your own network. No cloud servers needed.</p>
           <span class="status-pill" id="update-pill"><i></i><span>v0.1.0</span></span>
           <div class="info-card">
-            <div><span>Protocol</span><span>Tuya local 3.3 · 3.4 · 3.5</span></div>
+            <div><span>Protocols</span><span>Tuya local 3.3 · 3.4 · 3.5 · Kasa</span></div>
             <div><span>Platform</span><span id="about-platform">—</span></div>
             <div><span>Last checked</span><span id="about-checked">Never</span></div>
           </div>
@@ -312,7 +312,7 @@
   <div class="modal" id="add-modal" hidden>
     <div class="modal-card sheet">
       <h3>Add devices</h3>
-      <p>Scan looks for Tuya devices on your network and fills in their IP addresses. Devices need their ID and local key first.</p>
+      <p>Scan looks for Tuya and Kasa devices on your network. Kasa devices can be added straight from the results. Tuya devices need their local key too (Settings → Import from Tuya cloud); the scan then fills in their IP addresses.</p>
       <div class="row-buttons sheet-buttons">
         <button class="btn primary" id="btn-scan">Scan network</button>
         <button class="btn secondary" id="btn-add">Add manually</button>
@@ -337,6 +337,9 @@
         <div class="field"><label>Device ID</label><input class="input" name="id" placeholder="The device's own ID" required></div>
         <div class="field"><label>IP address</label><input class="input" name="ip" placeholder="Found by Scan network" inputmode="decimal"></div>
         <!-- Fields below only apply to one protocol; data-only hides them for the others. -->
+        <div class="field" data-only="kasa"><label>Device ID from the device</label>
+          <button type="button" class="btn secondary field-btn" id="btn-kasa-lookup">Look up by IP</button>
+        </div>
         <div class="field" data-only="tuya"><label>Local key</label>
           <div class="input-wrap"><input class="input" name="key" type="password" placeholder="16 characters" maxlength="16"><button type="button" class="eye" id="key-eye" title="Show key">👁</button></div>
         </div>
@@ -354,6 +357,47 @@
         <button type="submit" class="btn primary">Save</button>
       </div>
     </form>
+  </div>
+
+  <!-- Light panel: opened by tapping a light's tile (not in edit mode).
+       Filled in by renderLightPanel() from the device's last status. -->
+  <div class="modal" id="light-modal" hidden>
+    <div class="modal-card sheet light-card">
+      <div class="light-head">
+        <span class="lamp-dot" id="lp-dot"></span>
+        <h3 id="lp-name">Light</h3>
+        <button class="power" id="lp-power" title="Turn on or off"></button>
+      </div>
+      <div class="lp-row" id="lp-bright-row">
+        <div class="lp-label"><span>Brightness</span><b id="lp-bright-val"></b></div>
+        <input type="range" class="slider bright" id="lp-bright" min="1" max="100">
+      </div>
+      <div class="mode-tabs" id="lp-modes">
+        <button class="pill" data-mode="white">White</button>
+        <button class="pill" data-mode="color">Color</button>
+      </div>
+      <div class="lp-row" id="lp-white">
+        <div class="lp-label"><span>Warm ↔ cool</span><b id="lp-temp-val"></b></div>
+        <input type="range" class="slider temp" id="lp-temp" step="50">
+      </div>
+      <div id="lp-color">
+        <div class="lp-row">
+          <div class="lp-label"><span>Color</span><b id="lp-hue-val"></b></div>
+          <input type="range" class="slider hue" id="lp-hue" min="0" max="360">
+        </div>
+        <div class="lp-row">
+          <div class="lp-label"><span>Saturation</span><b id="lp-sat-val"></b></div>
+          <input type="range" class="slider sat" id="lp-sat" min="0" max="100">
+        </div>
+      </div>
+      <div class="lp-row" id="lp-presets-row">
+        <div class="lp-label"><span>Favourites from the Kasa app</span></div>
+        <div class="presets" id="lp-presets"></div>
+      </div>
+      <div class="actions">
+        <button class="btn primary" id="lp-close">Done</button>
+      </div>
+    </div>
   </div>
 
   <!-- Share code: QR for phones, text for computers. Hidden again after 60 s. -->

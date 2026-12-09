@@ -6,12 +6,13 @@ use std::path::{Path, PathBuf};
 /// The local protocols the app can talk. A device's `protocol` is one of these,
 /// or empty when nobody has chosen it yet. There is deliberately no default.
 pub const PROTOCOL_TUYA: &str = "tuya";
-pub const PROTOCOLS: [&str; 1] = [PROTOCOL_TUYA];
+pub const PROTOCOL_KASA: &str = "kasa";
+pub const PROTOCOLS: [&str; 2] = [PROTOCOL_TUYA, PROTOCOL_KASA];
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Device {
-    /// The device's own ID (for Tuya: the "Virtual ID" in Smart Life).
+    /// The device's own ID (Tuya: the "Virtual ID" in Smart Life; Kasa: `deviceId`).
     pub id: String,
     pub name: String,
     /// How to talk to it: one of `PROTOCOLS`, or empty = not chosen yet.

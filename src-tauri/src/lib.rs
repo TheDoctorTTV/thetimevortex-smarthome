@@ -2,12 +2,13 @@
 mod logger;
 mod cloud;
 mod config;
+mod kasa;
 mod scan;
 mod share;
 mod tuya;
 mod updates;
 
-use config::{Config, Device, Settings, PROTOCOLS, PROTOCOL_TUYA};
+use config::{Config, Device, Settings, PROTOCOLS, PROTOCOL_KASA, PROTOCOL_TUYA};
 use serde::Serialize;
 use serde_json::{Map, Value};
 use std::collections::{HashMap, HashSet};
@@ -55,6 +56,12 @@ struct DeviceStatus {
     on: Option<bool>,
     switch_dp: Option<String>,
     version: Option<String>,
+    /// Model name the device reports (Kasa), e.g. "KL125(US)".
+    model: Option<String>,
+    /// "bulb", "strip" or "plug" when the protocol says (Kasa); picks the tile icon.
+    kind: Option<String>,
+    /// Lights: current setting, what they can do, and saved presets.
+    light: Option<kasa::Light>,
     /// Watts, for plugs with energy monitoring.
     power: Option<f64>,
     error: Option<String>,
@@ -68,6 +75,9 @@ impl DeviceStatus {
             on: None,
             switch_dp: None,
             version: None,
+            model: None,
+            kind: None,
+            light: None,
             power: None,
             error: Some(error),
         }
@@ -96,20 +106,97 @@ fn power_watts(dps: &Map<String, Value>) -> Option<f64> {
     Some(dps.get("19")?.as_f64()? / 10.0)
 }
 
-/// Query a device, optionally switching it on/off first.
-async fn talk(state: &AppState, id: &str, set: Option<bool>) -> DeviceStatus {
+/// What to do before reading a device's state back.
+enum Act {
+    Read,
+    Power(bool),
+    /// Brightness / color / temperature (lights only).
+    Light(kasa::LightChange),
+}
+
+/// Query a device, optionally switching or changing it first.
+async fn talk(state: &AppState, id: &str, act: Act) -> DeviceStatus {
     let Some(dev) = state.config().devices.into_iter().find(|d| d.id == id) else {
         return DeviceStatus::failed(id, "Unknown device".into());
     };
     let label = if dev.name.is_empty() { dev.id.clone() } else { dev.name.clone() };
-    match dev.protocol.as_str() {
-        PROTOCOL_TUYA => {}
-        "" => return DeviceStatus::failed(id, "Choose this device's protocol: ✎ on Home, then tap the device.".into()),
-        other => return DeviceStatus::failed(id, format!("This version can't control \"{other}\" devices yet.")),
-    }
-    if dev.ip.trim().is_empty() {
+    if !dev.protocol.is_empty() && dev.ip.trim().is_empty() {
         return DeviceStatus::failed(id, "No IP address yet. Use ＋ → Scan network on Home.".into());
     }
+    match dev.protocol.as_str() {
+        PROTOCOL_TUYA => match act {
+            Act::Read => talk_tuya(state, &dev, &label, None).await,
+            Act::Power(on) => talk_tuya(state, &dev, &label, Some(on)).await,
+            Act::Light(_) => DeviceStatus::failed(id, "Brightness and color aren't supported for Tuya devices yet".into()),
+        },
+        PROTOCOL_KASA => talk_kasa(state, &dev, &label, act).await,
+        "" => DeviceStatus::failed(id, "Choose this device's protocol: ✎ on Home, then tap the device.".into()),
+        other => DeviceStatus::failed(id, format!("This version can't control \"{other}\" devices yet.")),
+    }
+}
+
+/// Kasa: read the device's info, switch or change it if asked, read it again.
+async fn talk_kasa(state: &AppState, dev: &Device, label: &str, act: Act) -> DeviceStatus {
+    let id = dev.id.as_str();
+    let ip = dev.ip.trim();
+    let lock = state.device_lock(ip);
+    let _guard = lock.lock().await;
+    let wait = Duration::from_secs(5);
+
+    let result = async {
+        let mut info = kasa::get_info(ip, wait).await?;
+        // The router may have given this IP to another Kasa device since.
+        // Never switch a device that isn't the one the user tapped.
+        if info.id != id {
+            let who = if info.alias.is_empty() { info.id.clone() } else { format!("\"{}\"", info.alias) };
+            return Err(format!("A different Kasa device ({who}) now answers at {ip}. Scan the network to find this one."));
+        }
+        match &act {
+            Act::Read => {}
+            Act::Power(on) => kasa::set_power(ip, info.kind, *on, wait).await?,
+            Act::Light(change) => {
+                let light = info.light.as_ref().ok_or("This device isn't a light")?;
+                kasa::set_light(ip, info.kind, light, change, wait).await?;
+            }
+        }
+        if !matches!(act, Act::Read) {
+            info = kasa::get_info(ip, wait).await?;
+        }
+        Ok::<_, String>(info)
+    }
+    .await;
+
+    match result {
+        Ok(info) => {
+            match &act {
+                Act::Read => {}
+                Act::Power(want) => info!("{label} turned {}", if *want { "on" } else { "off" }),
+                Act::Light(c) => info!("{label}: {}", c.describe()),
+            }
+            DeviceStatus {
+                id: id.to_string(),
+                online: true,
+                on: Some(info.on),
+                switch_dp: None,
+                version: None,
+                model: Some(info.model),
+                kind: Some(info.kind.as_str().to_string()),
+                light: info.light,
+                power: None,
+                error: None,
+            }
+        }
+        Err(e) => {
+            warn!("{label}: {e}");
+            DeviceStatus::failed(id, e)
+        }
+    }
+}
+
+/// Tuya: open an encrypted session (detecting the protocol version), switch the
+/// on/off data point if asked, and read the data points back.
+async fn talk_tuya(state: &AppState, dev: &Device, label: &str, set: Option<bool>) -> DeviceStatus {
+    let id = dev.id.as_str();
     let key = match tuya::parse_key(&dev.key) {
         Ok(k) => k,
         Err(e) => return DeviceStatus::failed(id, e),
@@ -154,6 +241,9 @@ async fn talk(state: &AppState, id: &str, set: Option<bool>) -> DeviceStatus {
                 on,
                 switch_dp: dp,
                 version: Some(ver.as_str().to_string()),
+                model: None,
+                kind: None,
+                light: None,
                 power: power_watts(&dps),
                 error: None,
             }
@@ -194,8 +284,15 @@ fn save_device(state: State<'_, AppState>, device: Device, original_id: Option<S
     if !PROTOCOLS.contains(&device.protocol.as_str()) {
         return Err(format!("Unknown protocol \"{}\"", device.protocol));
     }
-    if device.is_tuya() && !device.key.is_empty() {
-        tuya::parse_key(&device.key)?;
+    if device.is_tuya() {
+        if !device.key.is_empty() {
+            tuya::parse_key(&device.key)?;
+        }
+    } else {
+        // Tuya-only fields mean nothing for other protocols; don't keep stale ones.
+        device.key.clear();
+        device.switch_dp.clear();
+        device.version = "auto".into();
     }
     if device.version.is_empty() {
         device.version = "auto".into();
@@ -229,22 +326,57 @@ fn move_device(state: State<'_, AppState>, id: String, delta: i32) -> Result<Con
     })
 }
 
+#[derive(Serialize)]
+struct KasaLookup {
+    id: String,
+    name: String,
+    model: String,
+}
+
+/// Ask a Kasa device at this IP for its ID and name, for the device editor.
+#[tauri::command]
+async fn kasa_lookup(state: State<'_, AppState>, ip: String) -> Result<KasaLookup, String> {
+    let ip = ip.trim().to_string();
+    if ip.parse::<std::net::Ipv4Addr>().is_err() {
+        return Err("Enter the device's IP address first, like 10.0.0.53".into());
+    }
+    let lock = state.device_lock(&ip);
+    let _guard = lock.lock().await;
+    let info = kasa::get_info(&ip, Duration::from_secs(5)).await?;
+    info!("Kasa device at {ip}: {} ({}), ID {}", info.alias, info.model, info.id);
+    Ok(KasaLookup { id: info.id, name: info.alias, model: info.model })
+}
+
 #[tauri::command]
 async fn device_status(state: State<'_, AppState>, id: String) -> Result<DeviceStatus, String> {
-    Ok(talk(&state, &id, None).await)
+    Ok(talk(&state, &id, Act::Read).await)
 }
 
 #[tauri::command]
 async fn set_power(state: State<'_, AppState>, id: String, on: bool) -> Result<DeviceStatus, String> {
-    Ok(talk(&state, &id, Some(on)).await)
+    Ok(talk(&state, &id, Act::Power(on)).await)
 }
 
+/// Change a light's brightness, color temperature or color. Fields left out
+/// stay as they are.
+#[tauri::command]
+async fn set_light(state: State<'_, AppState>, id: String, change: kasa::LightChange) -> Result<DeviceStatus, String> {
+    Ok(talk(&state, &id, Act::Light(change)).await)
+}
+
+/// One device the scan saw. `saved` = it's already in the device list.
 #[derive(Serialize)]
 struct Found {
     ip: String,
+    protocol: String,
     id: Option<String>,
+    /// The saved name, or else the name the device reports (Kasa).
     name: Option<String>,
+    /// Tuya protocol version.
     version: Option<String>,
+    /// Model the device reports (Kasa).
+    model: Option<String>,
+    saved: bool,
 }
 
 #[derive(Serialize)]
@@ -256,16 +388,34 @@ struct ScanResult {
 
 #[tauri::command]
 async fn scan_network(state: State<'_, AppState>) -> Result<ScanResult, String> {
-    info!("Scanning the network for Tuya devices…");
-    let (bcast, open_ips) = tokio::join!(
+    info!("Scanning the network for Tuya and Kasa devices…");
+    let (bcast, mut kasa_found, mut open) = tokio::join!(
         scan::listen_broadcasts(Duration::from_secs(6)),
-        scan::sweep_tuya_port()
+        scan::kasa_broadcast(Duration::from_secs(3)),
+        scan::sweep_ports(&[tuya::PORT, kasa::PORT])
     );
+    let open_ips = open.remove(&tuya::PORT).unwrap_or_default();
+    let kasa_open = open.remove(&kasa::PORT).unwrap_or_default();
     info!(
-        "Heard {} discovery broadcast(s); {} address(es) have port {} open",
+        "Tuya: heard {} discovery broadcast(s), port {} open on {} address(es)",
         bcast.len(),
-        open_ips.len(),
-        tuya::PORT
+        tuya::PORT,
+        open_ips.len()
+    );
+    // Kasa replies to the broadcast are often dropped by firewalls, so ask the
+    // devices with port 9999 open that didn't reply, one by one over TCP.
+    let unheard: Vec<String> = kasa_open
+        .iter()
+        .filter(|ip| !kasa_found.values().any(|k| &k.ip == *ip))
+        .cloned()
+        .collect();
+    let heard = kasa_found.len();
+    kasa_found.extend(scan::kasa_identify(unheard).await);
+    info!(
+        "Kasa: {heard} answered the broadcast, port {} open on {} address(es), {} device(s) in total",
+        kasa::PORT,
+        kasa_open.len(),
+        kasa_found.len()
     );
 
     let mut devices = state.config().devices;
@@ -349,6 +499,20 @@ async fn scan_network(state: State<'_, AppState>) -> Result<ScanResult, String> 
         }
     }
 
+    // Kasa devices say their own ID, so saved ones are matched directly.
+    for k in kasa_found.values() {
+        if let Some(d) = devices.iter_mut().find(|d| d.id == k.info.id) {
+            // A Kasa reply with this ID proves the protocol.
+            if d.protocol.is_empty() {
+                d.protocol = PROTOCOL_KASA.into();
+            }
+            if d.ip != k.ip {
+                d.ip = k.ip.clone();
+                updated += 1;
+            }
+        }
+    }
+
     // Report everything that looks like a Tuya device.
     let mut all_ips: Vec<String> = open_ips.clone();
     for b in bcast.values() {
@@ -368,13 +532,31 @@ async fn scan_network(state: State<'_, AppState>) -> Result<ScanResult, String> 
                 .map(|b| b.version.clone())
                 .or_else(|| dev.map(|d| d.version.clone()));
             Found {
+                protocol: PROTOCOL_TUYA.into(),
                 name: dev.map(|d| d.name.clone()),
+                saved: dev.is_some(),
                 id,
                 version,
+                model: None,
                 ip,
             }
         })
         .collect::<Vec<_>>();
+    let mut found = found;
+    for k in kasa_found.into_values() {
+        let dev = devices.iter().find(|d| d.id == k.info.id);
+        let name = dev.map(|d| d.name.clone()).filter(|n| !n.is_empty()).unwrap_or(k.info.alias);
+        found.push(Found {
+            ip: k.ip,
+            protocol: PROTOCOL_KASA.into(),
+            id: Some(k.info.id),
+            name: Some(name),
+            version: None,
+            model: Some(k.info.model),
+            saved: dev.is_some(),
+        });
+    }
+    found.sort_by_key(|f| f.ip.parse::<std::net::Ipv4Addr>().map(u32::from).unwrap_or(0));
 
     let config = state.update(|c| {
         for d in &devices {
@@ -581,6 +763,8 @@ pub fn run() {
             move_device,
             device_status,
             set_power,
+            set_light,
+            kasa_lookup,
             scan_network,
             cloud_import,
             get_logs,

@@ -16,7 +16,7 @@ const THEMES = [
 // Local protocols this version can talk, as [value, label]. Must match
 // PROTOCOLS in src-tauri/src/config.rs. A device's protocol is never guessed
 // by the UI: a new device starts with none and the user picks one.
-const PROTOCOLS = [["tuya", "Tuya (Smart Life)"]];
+const PROTOCOLS = [["tuya", "Tuya (Smart Life)"], ["kasa", "Kasa (TP-Link)"]];
 const protoName = (p) => PROTOCOLS.find(([v]) => v === p)?.[1].replace(/ \(.*\)$/, "") || p;
 
 const POWER_SVG =
@@ -24,6 +24,9 @@ const POWER_SVG =
 // US outlet face (two slots + ground), shown in the round badge on each plug tile.
 const OUTLET_SVG =
   '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 7v4.5M15.5 7v4.5"/><path d="M10.5 16.5a1.5 1.5 0 0 1 3 0V18h-3z" class="fill"/></svg>';
+// Light bulb, for devices that report themselves as a bulb or light strip.
+const BULB_SVG =
+  '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18h6M10 21h4"/><path d="M12 3a6 6 0 0 0-3.6 10.8c.7.6 1.1 1.3 1.1 2.2h5c0-.9.4-1.6 1.1-2.2A6 6 0 0 0 12 3z"/></svg>';
 
 /* ================================================================ state */
 
@@ -159,9 +162,14 @@ function renderHome() {
     if (!st) state = isBusy ? "Checking…" : "Unknown";
     else if (offline) state = "Offline";
     else state = on ? "<b>On</b>" : "Off";
+    const L = st?.online ? st.light : null;
+    if (on && L?.dimmable) state += ` · ${L.shade.brightness} %`;
     if (st?.online && st.power != null) state += ` · ${st.power.toFixed(1)} W`;
-    const ver = d.protocol === "tuya" ? (st?.version || (d.version !== "auto" ? d.version : "")) : "";
-    const meta = details ? [d.ip || "no IP", d.protocol ? `${protoName(d.protocol)}${ver ? " v" + ver : ""}` : null].filter(Boolean).join(" · ") : "";
+    // Tuya shows its protocol version, Kasa the model the device reports.
+    const tuyaVer = st?.version || (d.version !== "auto" ? d.version : "");
+    const extra = d.protocol === "tuya" ? (tuyaVer ? `v${tuyaVer}` : "") : st?.model || "";
+    const meta = details ? [d.ip || "no IP", d.protocol ? `${protoName(d.protocol)}${extra ? " " + extra : ""}` : null].filter(Boolean).join(" · ") : "";
+    const icon = ["bulb", "strip"].includes(st?.kind) ? BULB_SVG : OUTLET_SVG;
     // Edit mode: arrows instead of the power button, and what's still missing.
     const missing = !d.protocol ? ["a protocol"] : [d.protocol === "tuya" && !d.key && "local key", !d.ip && "IP address"].filter(Boolean);
     const corner = editMode
@@ -176,9 +184,9 @@ function renderHome() {
       : `${meta ? `<div class="meta">${esc(meta)}</div>` : ""}
          ${offline && st.error ? `<div class="err" title="${esc(st.error)}">${esc(st.error)}</div>` : ""}`;
     return `
-      <div class="plug ${on && !editMode ? "on" : ""} ${offline ? "offline" : ""}" data-tile="${esc(d.id)}">
+      <div class="plug ${on && !editMode ? "on" : ""} ${offline ? "offline" : ""} ${L && !editMode ? "has-light" : ""}" data-tile="${esc(d.id)}">
         <div class="plug-top">
-          <div class="plug-icon">${OUTLET_SVG}</div>
+          <div class="plug-icon ${on && L ? "lit" : ""}" ${on && L ? `style="--lamp: ${shadeCss(L.shade)}"` : ""}>${icon}</div>
           ${corner}
         </div>
         <div class="txt">
@@ -218,6 +226,7 @@ async function refreshOne(id) {
   catch (e) { status[id] = { id, online: false, error: errText(e) }; }
   finally { busy.delete(id); }
   renderHome();
+  if (id === lightId) renderLightPanel();
 }
 
 async function refreshAll() {
@@ -234,7 +243,8 @@ async function refreshAll() {
 async function scanIfUnreachable() {
   if (!cfg.settings.scan_on_failure || scanning) return;
   if (Date.now() - lastScan < FAIL_SCAN_COOLDOWN) return;
-  const down = cfg.devices.filter((d) => d.key && status[d.id] && !status[d.id].online);
+  // Devices that can be reached once their IP is right (Tuya needs its key too).
+  const down = cfg.devices.filter((d) => (d.protocol === "kasa" || d.key) && status[d.id] && !status[d.id].online);
   if (!down.length) return;
   const before = Object.fromEntries(down.map((d) => [d.id, d.ip]));
   const r = await backgroundScan();
@@ -300,6 +310,143 @@ async function setAll(on) {
   renderHome();
 }
 
+/* ================================================================ lights
+   Brightness, white temperature and color for lights that report them
+   (Kasa bulbs so far). Tapping a light's tile opens the panel. */
+
+let lightId = null;         // device shown in the light panel, or null
+
+// Approximate RGB of a white light at this color temperature (kelvin).
+// Tanner Helland's curve fit; good enough for a swatch.
+function kelvinRgb(k) {
+  const t = k / 100;
+  const clamp = (v) => Math.max(0, Math.min(255, Math.round(v)));
+  const r = t <= 66 ? 255 : clamp(329.7 * (t - 60) ** -0.1332);
+  const g = t <= 66 ? clamp(99.47 * Math.log(t) - 161.12) : clamp(288.12 * (t - 60) ** -0.0755);
+  const b = t >= 66 ? 255 : t <= 19 ? 0 : clamp(138.52 * Math.log(t - 10) - 305.04);
+  return `rgb(${r}, ${g}, ${b})`;
+}
+
+// CSS color for a light setting: white at its temperature, or its hue.
+// color_temp 0 means color mode.
+const shadeCss = (sh) => sh.color_temp > 0 ? kelvinRgb(sh.color_temp) : `hsl(${sh.hue} ${sh.saturation}% ${100 - sh.saturation / 2}%)`;
+
+function openLight(id) {
+  if (!status[id]?.light) return;
+  lightId = id;
+  delete $("#lp-modes").dataset.mode; // start on the tab the bulb is in
+  $("#light-modal").hidden = false;
+  renderLightPanel();
+}
+
+function closeLight() {
+  lightId = null;
+  $("#light-modal").hidden = true;
+}
+
+function renderLightPanel() {
+  if (!lightId) return;
+  const d = cfg.devices.find((x) => x.id === lightId);
+  const st = status[lightId];
+  const L = st?.light;
+  if (!d || !L) { closeLight(); return; }
+  const sh = L.shade;
+  const white = sh.color_temp > 0;
+  const on = st.on === true;
+  $("#lp-name").textContent = label(d);
+  $("#lp-dot").style.background = on ? shadeCss(sh) : "transparent";
+  const pw = $("#lp-power");
+  pw.classList.toggle("on", on);
+  pw.innerHTML = busy.has(lightId) ? '<span class="spin"></span>' : POWER_SVG;
+  pw.disabled = busy.has(lightId);
+
+  $("#lp-bright-row").hidden = !L.dimmable;
+  $("#lp-bright").value = sh.brightness;
+  $("#lp-bright-val").textContent = `${sh.brightness} %`;
+
+  // White / Color tabs only when the light can do both.
+  $("#lp-modes").hidden = !(L.temp && L.color);
+  const mode = $("#lp-modes").dataset.mode || (white || !L.color ? "white" : "color");
+  $$("#lp-modes .pill").forEach((b) => b.classList.toggle("active", b.dataset.mode === mode));
+  $("#lp-white").hidden = !L.temp || mode !== "white";
+  $("#lp-color").hidden = !L.color || mode !== "color";
+
+  const temp = $("#lp-temp");
+  temp.min = L.temp_min;
+  temp.max = L.temp_max;
+  temp.value = white ? sh.color_temp : Math.round((L.temp_min + L.temp_max) / 2);
+  $("#lp-temp-val").textContent = white ? `${sh.color_temp} K` : "—";
+  temp.style.setProperty("--warm", kelvinRgb(L.temp_min));
+  temp.style.setProperty("--cool", kelvinRgb(L.temp_max));
+  $("#lp-hue").value = sh.hue;
+  $("#lp-sat").value = sh.saturation;
+  $("#lp-hue-val").textContent = white ? "—" : `${sh.hue}°`;
+  $("#lp-sat-val").textContent = white ? "—" : `${sh.saturation} %`;
+  $("#lp-sat").style.setProperty("--hue", sh.hue);
+
+  $("#lp-presets-row").hidden = !L.presets.length;
+  $("#lp-presets").innerHTML = L.presets.map((p, i) =>
+    `<button class="preset" data-preset="${i}" style="--c: ${shadeCss(p)}" title="${p.color_temp > 0 ? `${p.color_temp} K` : `Hue ${p.hue}°`}, ${p.brightness} %"></button>`).join("");
+}
+
+// Send a change; fields left out stay as they are. The bulb also turns on.
+async function setLight(id, change) {
+  busy.add(id);
+  renderHome();
+  renderLightPanel();
+  try {
+    const st = await invoke("set_light", { id, change });
+    status[id] = st;
+    if (!st.online) toast(`${label(cfg.devices.find((d) => d.id === id) || { id })}: ${st.error}`, true);
+  } catch (e) {
+    toast(errText(e), true);
+  } finally {
+    busy.delete(id);
+    renderHome();
+    renderLightPanel();
+  }
+}
+
+function wireLightPanel() {
+  $("#lp-close").onclick = closeLight;
+  $("#light-modal").addEventListener("click", (e) => { if (e.target.id === "light-modal") closeLight(); });
+  $("#lp-power").onclick = async () => {
+    if (!lightId) return;
+    await setPower(lightId, !(status[lightId]?.on === true));
+    renderLightPanel();
+  };
+  // Labels follow the slider while dragging; the bulb gets one request when it's let go.
+  $("#lp-bright").oninput = (e) => ($("#lp-bright-val").textContent = `${e.target.value} %`);
+  $("#lp-temp").oninput = (e) => ($("#lp-temp-val").textContent = `${e.target.value} K`);
+  $("#lp-hue").oninput = (e) => {
+    $("#lp-hue-val").textContent = `${e.target.value}°`;
+    $("#lp-sat").style.setProperty("--hue", e.target.value);
+  };
+  $("#lp-sat").oninput = (e) => ($("#lp-sat-val").textContent = `${e.target.value} %`);
+  $("#lp-bright").onchange = (e) => setLight(lightId, { brightness: Number(e.target.value) });
+  $("#lp-temp").onchange = (e) => setLight(lightId, { color_temp: Number(e.target.value) });
+  $("#lp-hue").onchange = (e) => setLight(lightId, { hue: Number(e.target.value), saturation: Number($("#lp-sat").value) || 100 });
+  $("#lp-sat").onchange = (e) => setLight(lightId, { hue: Number($("#lp-hue").value), saturation: Number(e.target.value) });
+  $("#lp-modes").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-mode]");
+    if (!b || !lightId) return;
+    $("#lp-modes").dataset.mode = b.dataset.mode;
+    renderLightPanel();
+    // Switching tabs also switches the bulb, using the slider's current value.
+    if (b.dataset.mode === "white") setLight(lightId, { color_temp: Number($("#lp-temp").value) });
+    else setLight(lightId, { hue: Number($("#lp-hue").value), saturation: Number($("#lp-sat").value) || 100 });
+  });
+  $("#lp-presets").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-preset]");
+    const p = b && status[lightId]?.light?.presets[Number(b.dataset.preset)];
+    if (!p) return;
+    $("#lp-modes").dataset.mode = p.color_temp > 0 ? "white" : "color";
+    setLight(lightId, p.color_temp > 0
+      ? { brightness: p.brightness, color_temp: p.color_temp }
+      : { brightness: p.brightness, hue: p.hue, saturation: p.saturation });
+  });
+}
+
 /* ================================================================ devices
    Managed from Home: the ＋ sheet (scan / add manually) and the editor pop-up. */
 
@@ -311,6 +458,7 @@ function closeAddSheet() {
   $("#add-modal").hidden = true;
   $("#scan-results").hidden = true;
   $("#scan-results").innerHTML = "";
+  lastFound = [];
 }
 
 function openEditor(id) {
@@ -339,6 +487,21 @@ function showProtocolFields() {
   const p = $("#editor").protocol.value;
   $$("#editor [data-only]").forEach((el) => (el.hidden = el.dataset.only !== p));
   $("#editor-hint").hidden = !!p;
+}
+
+// Kasa: ask the device at the typed IP for its ID and name.
+async function kasaLookup() {
+  const f = $("#editor");
+  await withSpinner($("#btn-kasa-lookup"), async () => {
+    try {
+      const r = await invoke("kasa_lookup", { ip: f.ip.value });
+      f.id.value = r.id;
+      if (!f.name.value.trim()) f.name.value = r.name;
+      toast(`Found ${r.model || "a Kasa device"}${r.name ? ` "${r.name}"` : ""}`);
+    } catch (e) {
+      toast(errText(e), true);
+    }
+  });
 }
 
 function closeEditor() {
@@ -378,6 +541,77 @@ async function removeEditing() {
   renderAll();
 }
 
+let lastFound = [];          // the last manual scan's results, shown in the Add sheet
+
+// Kasa devices say who they are, so they're added straight from the scan.
+// Tuya devices also need a local key, so Add opens the editor instead.
+function renderScanResults() {
+  const box = $("#scan-results");
+  box.hidden = false;
+  const newKasa = lastFound.filter((f) => !f.saved && f.protocol === "kasa").length;
+  const rows = lastFound.map((f, i) => {
+    const tag = f.protocol === "kasa" ? `Kasa${f.model ? " " + f.model : ""}`
+      : `Tuya${f.version && f.version !== "auto" ? " v" + f.version : ""}`;
+    const who = f.name || f.id ? `<b>${esc(f.name || f.id)}</b>` : `Unknown ${f.protocol === "kasa" ? "Kasa" : "Tuya"} device`;
+    const action = f.saved ? `<span class="saved">Saved</span>`
+      : `<button class="btn outline" data-add-found="${i}">Add</button>`;
+    return `
+      <div class="r">
+        <span class="ip">${esc(f.ip)}</span>
+        <span class="who">${who} <span class="tag">${esc(tag)}</span></span>
+        ${action}
+      </div>`;
+  }).join("");
+  box.innerHTML = lastFound.length
+    ? (newKasa > 1 ? `<div class="r all"><span class="who">${newKasa} new Kasa devices</span><button class="btn primary" data-add-all>Add all</button></div>` : "") + rows
+    : `<div class="r"><span class="who">No devices answered. Make sure this device is on the same Wi-Fi as your smart devices.</span></div>`;
+}
+
+// Save one found Kasa device as-is. Returns true when it was added.
+async function addKasaFound(f) {
+  const device = { protocol: "kasa", id: f.id, name: f.name || "", ip: f.ip, key: "", version: "auto", switch_dp: "" };
+  try {
+    cfg = await invoke("save_device", { device, originalId: null });
+    f.saved = true;
+    return true;
+  } catch (e) {
+    toast(`${f.name || f.ip}: ${errText(e)}`, true);
+    return false;
+  }
+}
+
+async function addFound(i) {
+  const f = lastFound[i];
+  if (!f || f.saved) return;
+  if (f.protocol === "kasa") {
+    if (await addKasaFound(f)) {
+      toast(`Added ${f.name || f.ip}`);
+      renderScanResults();
+      renderAll();
+      refreshOne(f.id);
+    }
+    return;
+  }
+  openEditor("");
+  const ed = $("#editor");
+  ed.protocol.value = "tuya";
+  ed.ip.value = f.ip;
+  if (f.id) ed.id.value = f.id;
+  showProtocolFields();
+}
+
+async function addAllKasa(btn) {
+  await withSpinner(btn, async () => {
+    const todo = lastFound.filter((f) => !f.saved && f.protocol === "kasa");
+    let added = 0;
+    for (const f of todo) if (await addKasaFound(f)) added++; // one at a time: each save rewrites the config
+    toast(`Added ${added} Kasa device${added === 1 ? "" : "s"}`);
+    renderAll();
+    refreshAll();
+  });
+  renderScanResults();
+}
+
 async function scanNetwork() {
   if (scanning) {
     toast("A network scan is already running");
@@ -389,17 +623,10 @@ async function scanNetwork() {
     try {
       const r = await invoke("scan_network");
       cfg = r.config;
-      const box = $("#scan-results");
-      box.hidden = false;
-      box.innerHTML = r.found.length
-        ? r.found.map((f) => `
-            <div class="r">
-              <span class="ip">${esc(f.ip)}</span>
-              <span class="who">${f.id ? `<b>${esc(f.name || f.id)}</b>` : "Unknown Tuya device"}${f.version && f.version !== "auto" ? ` · v${esc(f.version)}` : ""}</span>
-              ${f.id ? "" : `<button class="btn outline" data-add-ip="${esc(f.ip)}">Add</button>`}
-            </div>`).join("")
-        : `<div class="r"><span class="who">No Tuya devices answered. Make sure this device is on the same Wi-Fi as your smart devices.</span></div>`;
-      toast(r.updated ? `Found ${r.found.length} device(s), updated ${r.updated}` : `Found ${r.found.length} device(s)`);
+      lastFound = r.found;
+      renderScanResults();
+      const fresh = r.found.filter((f) => !f.saved).length;
+      toast(`Found ${r.found.length} device(s)` + (r.updated ? `, updated ${r.updated}` : "") + (fresh ? `, ${fresh} new` : ""));
       scanning = false;
       lastScan = Date.now();
       renderAll();
@@ -836,9 +1063,13 @@ function wire() {
       return;
     }
     const b = e.target.closest(".power");
-    if (!b || b.disabled) return;
-    const id = b.dataset.id;
-    setPower(id, !(status[id]?.on === true));
+    if (b) {
+      if (!b.disabled) setPower(b.dataset.id, !(status[b.dataset.id]?.on === true));
+      return;
+    }
+    // Anywhere else on a light's tile opens its light panel.
+    const tile = e.target.closest("[data-tile]");
+    if (tile && status[tile.dataset.tile]?.light) openLight(tile.dataset.tile);
   });
   $("#btn-edit").onclick = () => setEditMode(!editMode);
   $("#btn-refresh").onclick = (e) => withSpinner(e.currentTarget, refreshAll);
@@ -847,12 +1078,15 @@ function wire() {
   $("#btn-all-on").onclick = () => setAll(true);
   $("#btn-all-off").onclick = () => setAll(false);
 
+  wireLightPanel();
+
   // Add devices sheet and editor
   $("#add-close").onclick = closeAddSheet;
   $("#add-modal").addEventListener("click", (e) => { if (e.target.id === "add-modal" && !scanning) closeAddSheet(); });
   $("#btn-add").onclick = () => openEditor("");
   $("#ed-cancel").onclick = closeEditor;
   $("#editor").protocol.onchange = showProtocolFields;
+  $("#btn-kasa-lookup").onclick = kasaLookup;
   $("#ed-remove").onclick = removeEditing;
   $("#editor").addEventListener("submit", saveEditor);
   $("#key-eye").onclick = () => {
@@ -869,13 +1103,10 @@ function wire() {
   $("#share-input").addEventListener("keydown", (e) => { if (e.key === "Enter") importCode(e.target.value); });
   $("#btn-import").onclick = importCloud;
   $("#scan-results").addEventListener("click", (e) => {
-    const b = e.target.closest("[data-add-ip]");
-    if (!b) return;
-    openEditor("");
-    const f = $("#editor");
-    f.ip.value = b.dataset.addIp;
-    f.protocol.value = "tuya"; // the scan only finds Tuya devices so far
-    showProtocolFields();
+    const one = e.target.closest("[data-add-found]");
+    if (one) return addFound(Number(one.dataset.addFound));
+    const all = e.target.closest("[data-add-all]");
+    if (all) addAllKasa(all);
   });
 
   // Settings: remember which collapsible cards are open (this install only).
@@ -971,6 +1202,7 @@ function demoInvoke(cmd, args = {}) {
         { id: "eb1a2b3c4d5e6f7a8b9c0d", name: "Desk Lamp", protocol: "tuya", key: "abcdefghijklmnop", ip: "10.0.0.57", version: "3.3", switch_dp: "" },
         { id: "eb9f8e7d6c5b4a3f2e1d0c", name: "Space Heater", protocol: "tuya", key: "abcdefghijklmnop", ip: "10.0.0.59", version: "3.4", switch_dp: "" },
         { id: "ebffeeddccbbaa99887766", name: "Fish Tank", protocol: "", key: "", ip: "", version: "auto", switch_dp: "" },
+        { id: "8012A1B2C3D4E5F60718293A4B5C6D7E8F901A2B", name: "Desk Light", protocol: "kasa", key: "", ip: "10.0.0.71", version: "auto", switch_dp: "" },
       ],
       settings: { theme: "amethyst", refresh_interval: 30, refresh_on_launch: true, confirm_all_off: true, show_details: true, check_updates_on_launch: false, update_prerelease: false, auto_scan: false, auto_scan_interval: 60, scan_on_failure: true, cloud_region: "us", cloud_access_id: "" },
     },
@@ -985,6 +1217,14 @@ function demoInvoke(cmd, args = {}) {
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   const st = (id) => {
     const d = D.cfg.devices.find((x) => x.id === id);
+    if (d?.protocol === "kasa") {
+      D.shade ??= {};
+      D.shade[id] ??= { brightness: 70, hue: 0, saturation: 0, color_temp: 2700 };
+      return { id, online: true, on: !!D.on[id], model: "KL125(US)", kind: "bulb",
+        light: { shade: { ...D.shade[id] }, dimmable: true, color: true, temp: true, temp_min: 2500, temp_max: 6500,
+          presets: [{ hue: 0, saturation: 0, color_temp: 2700, brightness: 50 }, { hue: 0, saturation: 100, color_temp: 0, brightness: 100 },
+            { hue: 120, saturation: 100, color_temp: 0, brightness: 100 }, { hue: 240, saturation: 100, color_temp: 0, brightness: 100 }] } };
+    }
     if (d && !d.protocol) return { id, online: false, error: "Choose this device's protocol: ✎ on Home, then tap the device." };
     if (!d || !d.ip || !d.key) return { id, online: false, error: "No IP address yet. Use ＋ → Scan network on Home." };
     const on = !!D.on[id];
@@ -996,6 +1236,15 @@ function demoInvoke(cmd, args = {}) {
     case "save_settings": D.cfg.settings = args.settings; return Promise.resolve(clone(D.cfg));
     case "device_status": return wait(500).then(() => st(args.id));
     case "set_power": D.on[args.id] = args.on; return wait(400).then(() => st(args.id));
+    case "set_light": {
+      st(args.id); // makes sure the demo shade exists
+      const sh = D.shade[args.id], c = args.change;
+      D.on[args.id] = true;
+      if (c.brightness != null) sh.brightness = c.brightness;
+      if (c.color_temp != null) sh.color_temp = c.color_temp;
+      else if (c.hue != null || c.saturation != null) { sh.color_temp = 0; sh.hue = c.hue ?? sh.hue; sh.saturation = c.saturation ?? sh.saturation; }
+      return wait(300).then(() => st(args.id));
+    }
     case "get_logs": return Promise.resolve(clone(D.logs));
     case "clear_logs": D.logs = []; return Promise.resolve();
     case "check_updates": {
@@ -1018,7 +1267,21 @@ function demoInvoke(cmd, args = {}) {
       a.splice(j, 0, a.splice(i, 1)[0]);
       return Promise.resolve(clone(D.cfg));
     }
-    case "scan_network": return wait(1500).then(() => ({ found: [{ ip: "10.0.0.57", id: "eb1a2b3c4d5e6f7a8b9c0d", name: "Desk Lamp", version: "3.3" }, { ip: "10.0.0.59", id: "eb9f8e7d6c5b4a3f2e1d0c", name: "Space Heater", version: "3.4" }, { ip: "10.0.0.61", id: null, name: null, version: null }], updated: 0, config: clone(D.cfg) }));
+    case "scan_network": {
+      const saved = (id) => D.cfg.devices.some((d) => d.id === id);
+      const kasa = (ip, id, name) => ({ ip, protocol: "kasa", id, name, version: null, model: "KL125(US)", saved: saved(id) });
+      return wait(1500).then(() => ({ found: [
+        kasa("10.0.0.53", "80124869D129ED47DA648D04985964FB21F9D007", "Cartel Light"),
+        kasa("10.0.0.55", "8012F00FFF6E551BE3A71AC77D11757C21F9CEFD", "Fan Light"),
+        { ip: "10.0.0.57", protocol: "tuya", id: "eb1a2b3c4d5e6f7a8b9c0d", name: "Desk Lamp", version: "3.3", model: null, saved: true },
+        { ip: "10.0.0.59", protocol: "tuya", id: "eb9f8e7d6c5b4a3f2e1d0c", name: "Space Heater", version: "3.4", model: null, saved: true },
+        { ip: "10.0.0.61", protocol: "tuya", id: null, name: null, version: null, model: null, saved: false },
+        kasa("10.0.0.71", "8012A1B2C3D4E5F60718293A4B5C6D7E8F901A2B", "Desk Light"),
+      ], updated: 0, config: clone(D.cfg) }));
+    }
+    case "kasa_lookup": return wait(400).then(() => /^\d+\.\d+\.\d+\.\d+$/.test(args.ip.trim())
+      ? { id: "8012FFEEDDCCBBAA99887766554433221100AABB", name: "Hallway 1", model: "KL125(US)" }
+      : Promise.reject("Enter the device's IP address first, like 10.0.0.53"));
     case "cloud_import": return wait(800).then(() => Promise.reject("Demo mode: cloud import needs the real app"));
     case "share_code": {
       const code = "SB1:" + btoa(JSON.stringify({ devices: D.cfg.devices })).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
