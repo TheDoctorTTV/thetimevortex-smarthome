@@ -52,3 +52,69 @@ To support another distro, add a case to `distro_family`, its package names to
 `build-android.sh` finds JDK 21 (or 17) under `/usr/lib/jvm/java-21-openjdk*`,
 which matches both the Arch/Fedora folder name and Debian's
 `java-21-openjdk-amd64`. Set `JAVA_HOME` to override.
+
+## Android: local network permission
+
+Android 17 (API 37) blocks apps that target it from connecting to devices on
+the local network unless the user grants `ACCESS_LOCAL_NETWORK`. Without it,
+the cloud import still works (that's internet traffic) but **Scan network**
+finds nothing and the plugs can't be switched.
+
+- `src-tauri/gen/android/app/src/main/AndroidManifest.xml` declares the
+  permission.
+- `MainActivity.kt` (same folder tree) asks for it on launch, only on
+  Android 17+ and only while it isn't granted yet.
+
+If it was denied: Settings → Apps → Switchboard → Permissions → Nearby
+devices → Allow.
+
+`src-tauri/gen/android/` was created by `cargo tauri android init`, which
+`build-android.sh` only runs when the folder is missing. Deleting the folder
+and running init again loses these edits.
+
+## Sharing devices between installs
+
+**Devices → Share with another device** copies the device list (names, IDs,
+local keys, IPs, protocol, switch data point) to Switchboard on another phone
+or computer. Nothing goes over the network: the data travels as a code.
+Settings such as the theme are not shared.
+
+- **Show share code** shows the list as a QR code and as text (`SB1:…`). The
+  window closes itself after 60 seconds, because the code contains the local
+  keys in readable form.
+- **Scan share code** (phones only) opens the camera through
+  `tauri-plugin-barcode-scanner`. The scan runs in *windowed* mode: the camera
+  is drawn behind the page, which turns transparent (`html.scanning`), so our
+  own Cancel button stays on top. The camera permission is requested on the
+  first scan.
+- **Paste** the text code into the box on any device, then click **Import**.
+
+Importing shows what will change first, then adds new devices and updates
+existing ones by device ID. It **never removes** a device. Empty fields in the
+code (for example a device with no IP yet) don't overwrite what's already
+there, and `auto` doesn't overwrite a detected protocol version.
+
+### Format
+
+`SB1:` + URL-safe base64 (no padding) of `{"devices":[…]}`, using the same
+device fields as the config file. `SB1` is a format version: a future format
+would use `SB2:` so old codes are never misread. Code: `src-tauri/src/share.rs`
+(encode, QR, decode and validate, merge) and the `share_code`,
+`preview_share` and `import_share` commands in `lib.rs`.
+
+A QR code holds about 12 devices (around 650 characters for 4). Past that the
+QR is left out and only the text code is shown.
+
+### Files
+
+- `src-tauri/Cargo.toml`: `qrcode` (SVG only) and `base64`; the scanner
+  plugin is a phone-only dependency.
+- `src-tauri/capabilities/mobile.json`: grants `barcode-scanner:default` on
+  Android/iOS only.
+- `src-tauri/gen/android/app/proguard-mlkit.pro`: keeps the constructors of
+  ML Kit's `ComponentRegistrar` classes. ML Kit (the scanner's QR reader)
+  creates them by name at startup, so R8 in the release build can't tell
+  they're used and removes them. Without the rule, nothing gets registered and
+  the app crashes on the first camera frame (`NoSuchMethodException … <init>`
+  in logcat, then a `NullPointerException`). The build picks up every `.pro`
+  file in `app/`.

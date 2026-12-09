@@ -1,0 +1,120 @@
+//! Copying the device list to another install as a share code.
+//!
+//! A share code is `SB1:` followed by the device list as URL-safe base64 JSON.
+//! It's shown as a QR code (phones scan it) and as text (to paste on a PC).
+//! `SB1` is a format version, so the format can change later without old
+//! codes being misread.
+//!
+//! The code contains the local keys in readable form: anyone who has it can
+//! control the plugs from the same network. The UI only shows it on request
+//! and hides it again after a minute.
+
+use crate::config::Device;
+use crate::tuya;
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+use qrcode::{render::svg, EcLevel, QrCode};
+use serde::{Deserialize, Serialize};
+
+const PREFIX: &str = "SB1:";
+const VERSIONS: [&str; 4] = ["auto", "3.3", "3.4", "3.5"];
+
+#[derive(Serialize, Deserialize)]
+struct Payload {
+    devices: Vec<Device>,
+}
+
+/// The share code for these devices.
+pub fn encode(devices: &[Device]) -> Result<String, String> {
+    let json = serde_json::to_vec(&Payload { devices: devices.to_vec() }).map_err(|e| e.to_string())?;
+    Ok(format!("{PREFIX}{}", URL_SAFE_NO_PAD.encode(json)))
+}
+
+/// The share code drawn as an SVG QR code (black on white, so any camera reads it).
+pub fn qr_svg(code: &str) -> Result<String, String> {
+    let qr = QrCode::with_error_correction_level(code.as_bytes(), EcLevel::M)
+        .map_err(|e| format!("Too many devices to fit in one QR code ({e}). Use the text code instead."))?;
+    Ok(qr
+        .render::<svg::Color>()
+        .min_dimensions(260, 260)
+        .quiet_zone(true)
+        .dark_color(svg::Color("#000000"))
+        .light_color(svg::Color("#ffffff"))
+        .build())
+}
+
+/// Read a share code back into devices, checking every field before anything is saved.
+pub fn decode(code: &str) -> Result<Vec<Device>, String> {
+    let code: String = code.chars().filter(|c| !c.is_whitespace()).collect();
+    let body = code
+        .strip_prefix(PREFIX)
+        .ok_or("That isn't a Switchboard share code (it should start with SB1:)")?;
+    let json = URL_SAFE_NO_PAD
+        .decode(body.trim_end_matches('='))
+        .map_err(|_| "The share code is damaged or incomplete. Copy it again.")?;
+    let payload: Payload =
+        serde_json::from_slice(&json).map_err(|_| "The share code is damaged or incomplete. Copy it again.")?;
+
+    let mut out = Vec::with_capacity(payload.devices.len());
+    for mut d in payload.devices {
+        d.id = d.id.trim().to_string();
+        d.name = d.name.trim().to_string();
+        d.key = d.key.trim().to_string();
+        d.ip = d.ip.trim().to_string();
+        if d.id.is_empty() {
+            return Err("The share code has a device without an ID".into());
+        }
+        if !d.key.is_empty() {
+            tuya::parse_key(&d.key).map_err(|e| format!("{}: {e}", d.id))?;
+        }
+        if !VERSIONS.contains(&d.version.as_str()) {
+            d.version = "auto".into();
+        }
+        out.push(d);
+    }
+    if out.is_empty() {
+        return Err("The share code has no devices in it".into());
+    }
+    Ok(out)
+}
+
+#[derive(Default, Serialize)]
+pub struct MergeResult {
+    pub added: usize,
+    pub updated: usize,
+    pub unchanged: usize,
+}
+
+/// Add new devices and update known ones (matched by ID). Never removes a device.
+/// Empty incoming fields (e.g. no IP yet) don't overwrite what's already here.
+pub fn merge(into: &mut Vec<Device>, incoming: Vec<Device>) -> MergeResult {
+    let mut r = MergeResult::default();
+    for new in incoming {
+        let Some(old) = into.iter_mut().find(|d| d.id == new.id) else {
+            into.push(new);
+            r.added += 1;
+            continue;
+        };
+        let before = format!("{old:?}");
+        if !new.name.is_empty() {
+            old.name = new.name;
+        }
+        if !new.key.is_empty() {
+            old.key = new.key;
+        }
+        if !new.ip.is_empty() {
+            old.ip = new.ip;
+        }
+        if new.version != "auto" {
+            old.version = new.version;
+        }
+        if !new.switch_dp.is_empty() {
+            old.switch_dp = new.switch_dp;
+        }
+        if format!("{old:?}") == before {
+            r.unchanged += 1;
+        } else {
+            r.updated += 1;
+        }
+    }
+    r
+}

@@ -3,6 +3,7 @@ mod logger;
 mod cloud;
 mod config;
 mod scan;
+mod share;
 mod tuya;
 
 use config::{Config, Device, Settings};
@@ -492,10 +493,63 @@ fn app_info(state: State<'_, AppState>) -> Value {
     })
 }
 
+/* ------------------------------------------------------------ sharing */
+
+#[derive(Serialize)]
+struct ShareCode {
+    code: String,
+    /// QR code as SVG markup; empty if the list is too big for one QR code.
+    svg: String,
+    count: usize,
+}
+
+/// The share code (text + QR code) for every saved device.
+#[tauri::command]
+fn share_code(state: State<'_, AppState>) -> Result<ShareCode, String> {
+    let devices = state.config().devices;
+    if devices.is_empty() {
+        return Err("There are no devices to share yet".into());
+    }
+    let code = share::encode(&devices)?;
+    let svg = share::qr_svg(&code).unwrap_or_default();
+    info!("Showing a share code for {} device(s)", devices.len());
+    Ok(ShareCode { code, svg, count: devices.len() })
+}
+
+/// What importing a share code would do, without saving anything.
+#[tauri::command]
+fn preview_share(state: State<'_, AppState>, code: String) -> Result<share::MergeResult, String> {
+    let incoming = share::decode(&code)?;
+    let mut devices = state.config().devices;
+    Ok(share::merge(&mut devices, incoming))
+}
+
+#[derive(Serialize)]
+struct ShareImport {
+    config: Config,
+    result: share::MergeResult,
+}
+
+/// Add/update devices from a share code. Never removes a device.
+#[tauri::command]
+fn import_share(state: State<'_, AppState>, code: String) -> Result<ShareImport, String> {
+    let incoming = share::decode(&code)?;
+    let mut result = share::MergeResult::default();
+    let config = state.update(|c| result = share::merge(&mut c.devices, incoming))?;
+    info!(
+        "Imported a share code: {} added, {} updated, {} unchanged",
+        result.added, result.updated, result.unchanged
+    );
+    Ok(ShareImport { config, result })
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
-        .plugin(tauri_plugin_opener::init())
+    let builder = tauri::Builder::default().plugin(tauri_plugin_opener::init());
+    // The QR scanner uses the camera, which only phones have.
+    #[cfg(mobile)]
+    let builder = builder.plugin(tauri_plugin_barcode_scanner::init());
+    builder
         .setup(|app| {
             let dir = app.path().app_config_dir()?;
             let cfg = Config::load(&dir);
@@ -522,6 +576,9 @@ pub fn run() {
             clear_logs,
             check_updates,
             app_info,
+            share_code,
+            preview_share,
+            import_share,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Switchboard");

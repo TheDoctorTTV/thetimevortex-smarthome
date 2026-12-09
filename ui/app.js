@@ -37,6 +37,14 @@ const label = (d) => d.name || d.id;
 
 /* ================================================================ helpers */
 
+// Errors arrive as plain text (our Rust commands) or as objects (plugins, the
+// browser). String(obj) gives "[object Object]", so pull out the message instead.
+function errText(e) {
+  if (typeof e === "string") return e;
+  if (e?.message) return e.message;
+  try { return JSON.stringify(e) ?? String(e); } catch { return String(e); }
+}
+
 let toastTimer;
 function toast(msg, bad = false) {
   const t = $("#toast");
@@ -66,6 +74,22 @@ async function withSpinner(btn, fn) {
   try { return await fn(); }
   finally { btn.disabled = false; btn.innerHTML = html; }
 }
+
+async function copyText(text, done) {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    document.body.append(ta);
+    ta.select();
+    document.execCommand("copy");
+    ta.remove();
+  }
+  toast(done);
+}
+
+const isMobile = () => ["android", "ios"].includes(info.platform);
 
 function ago(date) {
   if (!date) return "Never";
@@ -153,7 +177,7 @@ async function refreshOne(id) {
   busy.add(id);
   renderHome();
   try { status[id] = await invoke("device_status", { id }); }
-  catch (e) { status[id] = { id, online: false, error: String(e) }; }
+  catch (e) { status[id] = { id, online: false, error: errText(e) }; }
   finally { busy.delete(id); }
   renderHome();
 }
@@ -174,7 +198,7 @@ async function setPower(id, on) {
     status[id] = st;
     if (!st.online) toast(`${label(cfg.devices.find((d) => d.id === id) || { id })}: ${st.error}`, true);
   } catch (e) {
-    toast(String(e), true);
+    toast(errText(e), true);
   } finally {
     busy.delete(id);
     renderHome();
@@ -259,7 +283,7 @@ async function saveEditor(ev) {
     toast("Device saved");
     if (device.ip.trim() && device.key.trim()) refreshOne(device.id.trim());
   } catch (e) {
-    toast(String(e), true);
+    toast(errText(e), true);
   }
 }
 
@@ -293,7 +317,7 @@ async function scanNetwork() {
       renderAll();
       refreshAll();
     } catch (e) {
-      toast(String(e), true);
+      toast(errText(e), true);
     }
   });
 }
@@ -319,9 +343,93 @@ async function importCloud() {
       toast(`Imported: ${r.added} new, ${r.updated} updated. Now finding them on your network…`);
       await scanNetwork();
     } catch (e) {
-      toast(String(e), true);
+      toast(errText(e), true);
     }
   });
+}
+
+/* ================================================================ sharing
+   Share code = the device list as text ("SB1:…"), also drawn as a QR code.
+   Phones scan the QR code; computers paste the text. Importing adds or
+   updates devices by ID and never removes any. */
+
+let shareTimer = null;
+
+async function showShare() {
+  let s;
+  try { s = await invoke("share_code"); }
+  catch (e) { toast(errText(e), true); return; }
+  $("#share-count").textContent = s.svg
+    ? `${s.count} device${s.count === 1 ? "" : "s"}. On your phone: Devices → Scan share code.`
+    : `${s.count} devices is too many for one QR code. Copy the text code and paste it on the other device instead.`;
+  $("#share-qr").innerHTML = s.svg.replace(/^<\?xml[^>]*>\s*/, "");
+  $("#share-qr").hidden = !s.svg;
+  $("#share-text").textContent = s.code;
+  $("#share-modal").hidden = false;
+  // Don't leave the keys on screen: close after 60 s.
+  let left = 60;
+  const tick = () => {
+    $("#share-timer").textContent = `Hides in ${left} s`;
+    if (left-- <= 0) closeShare();
+  };
+  clearInterval(shareTimer);
+  tick();
+  shareTimer = setInterval(tick, 1000);
+}
+
+function closeShare() {
+  clearInterval(shareTimer);
+  $("#share-modal").hidden = true;
+  $("#share-qr").innerHTML = "";
+  $("#share-text").textContent = "";
+}
+
+async function importCode(code) {
+  code = (code || "").trim();
+  if (!code) { toast("Paste a share code first", true); return; }
+  let p;
+  try { p = await invoke("preview_share", { code }); }
+  catch (e) { toast(errText(e), true); return; }
+  if (!p.added && !p.updated) { toast("Already up to date: every device in the code is here"); return; }
+  const parts = [p.added && `add ${p.added} new device${p.added === 1 ? "" : "s"}`, p.updated && `update ${p.updated}`].filter(Boolean);
+  if (!(await confirmBox("Import devices?", `This will ${parts.join(" and ")}. No devices are removed.`, "Import"))) return;
+  try {
+    const r = await invoke("import_share", { code });
+    cfg = r.config;
+    $("#share-input").value = "";
+    renderAll();
+    toast(`Imported: ${r.result.added} new, ${r.result.updated} updated`);
+    refreshAll();
+  } catch (e) {
+    toast(errText(e), true);
+  }
+}
+
+async function scanShare() {
+  try {
+    const perm = await invoke("plugin:barcode-scanner|request_permissions");
+    if (perm?.camera !== "granted") {
+      toast("Camera access is needed to scan. Allow it in Settings → Apps → Switchboard → Permissions.", true);
+      return;
+    }
+  } catch (e) {
+    toast(errText(e), true);
+    return;
+  }
+  // windowed: the camera runs behind the (now transparent) page, so our own Cancel button stays usable.
+  document.documentElement.classList.add("scanning");
+  $("#scan-overlay").hidden = false;
+  let content = null;
+  try {
+    const r = await invoke("plugin:barcode-scanner|scan", { windowed: true, formats: ["QR_CODE"] });
+    content = r?.content;
+  } catch (e) {
+    if (!/cancel/i.test(errText(e))) toast(errText(e), true);
+  } finally {
+    document.documentElement.classList.remove("scanning");
+    $("#scan-overlay").hidden = true;
+  }
+  if (content) await importCode(content);
 }
 
 /* ================================================================ settings */
@@ -344,7 +452,7 @@ async function saveSettings(patch) {
   try {
     cfg = await invoke("save_settings", { settings: { ...cfg.settings, ...patch } });
   } catch (e) {
-    toast(String(e), true);
+    toast(errText(e), true);
   }
   applyTheme();
   scheduleRefresh();
@@ -378,19 +486,7 @@ async function renderConsole(force) {
 
 async function copyLog() {
   const lines = await invoke("get_logs");
-  const text = lines.map((l) => `${l.time} ${l.level.padEnd(5)} ${l.message}`).join("\n");
-  try {
-    await navigator.clipboard.writeText(text);
-    toast("Log copied");
-  } catch {
-    const ta = document.createElement("textarea");
-    ta.value = text;
-    document.body.append(ta);
-    ta.select();
-    document.execCommand("copy");
-    ta.remove();
-    toast("Log copied");
-  }
+  await copyText(lines.map((l) => `${l.time} ${l.level.padEnd(5)} ${l.message}`).join("\n"), "Log copied");
 }
 
 /* ================================================================ about */
@@ -407,7 +503,7 @@ async function checkUpdates(quiet) {
     if (u.newer) toast(`Switchboard ${u.latest} is available. See About.`);
     else if (!quiet) toast("You're on the latest version");
   } catch (e) {
-    if (!quiet) toast(String(e), true);
+    if (!quiet) toast(errText(e), true);
   }
 }
 
@@ -417,6 +513,7 @@ function renderAbout() {
   if (!pill.classList.contains("ok") && !pill.classList.contains("warn")) pill.lastElementChild.textContent = `v${info.version}`;
   const names = { linux: "Linux", windows: "Windows", android: "Android", macos: "macOS" };
   $("#about-platform").textContent = names[info.platform] || info.platform || "—";
+  $("#btn-scan-share").hidden = !isMobile();
 }
 
 /* ================================================================ wiring */
@@ -474,6 +571,13 @@ function wire() {
     k.type = k.type === "password" ? "text" : "password";
   };
   $("#btn-scan").onclick = scanNetwork;
+  $("#btn-share").onclick = showShare;
+  $("#share-close").onclick = closeShare;
+  $("#share-copy").onclick = () => copyText($("#share-text").textContent, "Share code copied");
+  $("#btn-scan-share").onclick = scanShare;
+  $("#scan-cancel").onclick = () => invoke("plugin:barcode-scanner|cancel").catch(() => {});
+  $("#btn-paste-import").onclick = () => importCode($("#share-input").value);
+  $("#share-input").addEventListener("keydown", (e) => { if (e.key === "Enter") importCode(e.target.value); });
   $("#btn-import").onclick = importCloud;
   $("#scan-results").addEventListener("click", (e) => {
     const b = e.target.closest("[data-add-ip]");
@@ -515,7 +619,7 @@ async function init() {
   try {
     [cfg, info] = await Promise.all([invoke("get_config"), invoke("app_info")]);
   } catch (e) {
-    toast(`Couldn't load settings: ${e}`, true);
+    toast(`Couldn't load settings: ${errText(e)}`, true);
   }
   applyTheme();
   renderAll();
@@ -577,6 +681,30 @@ function demoInvoke(cmd, args = {}) {
     }
     case "scan_network": return wait(1500).then(() => ({ found: [{ ip: "10.0.0.57", id: "eb1a2b3c4d5e6f7a8b9c0d", name: "Desk Lamp", version: "3.3" }, { ip: "10.0.0.59", id: "eb9f8e7d6c5b4a3f2e1d0c", name: "Space Heater", version: "3.4" }, { ip: "10.0.0.61", id: null, name: null, version: null }], updated: 0, config: clone(D.cfg) }));
     case "cloud_import": return wait(800).then(() => Promise.reject("Demo mode: cloud import needs the real app"));
+    case "share_code": {
+      const code = "SB1:" + btoa(JSON.stringify({ devices: D.cfg.devices })).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+      // Placeholder pattern instead of a real QR code (the real app draws it in Rust).
+      let rects = "";
+      for (let y = 0; y < 25; y++) for (let x = 0; x < 25; x++) if ((x * 7 + y * 13 + x * y) % 3 === 0) rects += `<rect x="${x + 2}" y="${y + 2}" width="1" height="1"/>`;
+      return Promise.resolve({ code, count: D.cfg.devices.length, svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 29 29"><rect width="29" height="29" fill="#fff"/>${rects}</svg>` });
+    }
+    case "preview_share":
+    case "import_share": {
+      let incoming;
+      try { incoming = JSON.parse(atob(args.code.trim().replace(/^SB1:/, "").replace(/-/g, "+").replace(/_/g, "/"))).devices; }
+      catch { return Promise.reject("The share code is damaged or incomplete. Copy it again."); }
+      const devs = cmd === "import_share" ? D.cfg.devices : clone(D.cfg.devices);
+      const r = { added: 0, updated: 0, unchanged: 0 };
+      for (const n of incoming) {
+        const o = devs.find((d) => d.id === n.id);
+        if (!o) { devs.push(n); r.added++; continue; }
+        const before = JSON.stringify(o);
+        for (const k of ["name", "key", "ip", "switch_dp"]) if (n[k]) o[k] = n[k];
+        if (n.version && n.version !== "auto") o.version = n.version;
+        JSON.stringify(o) === before ? r.unchanged++ : r.updated++;
+      }
+      return Promise.resolve(cmd === "import_share" ? { config: clone(D.cfg), result: r } : r);
+    }
     default: return Promise.reject(`Unknown command ${cmd}`);
   }
 }

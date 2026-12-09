@@ -122,6 +122,17 @@
         </div>
         <div class="scan-results" id="scan-results" hidden></div>
 
+        <div class="sub">SHARE WITH ANOTHER DEVICE</div>
+        <p class="hint">Copy your devices, keys included, to Switchboard on your phone or another computer. Nothing is sent over the network.</p>
+        <div class="row-buttons">
+          <button class="btn primary" id="btn-share">Show share code</button>
+          <button class="btn secondary" id="btn-scan-share" hidden>Scan share code</button>
+        </div>
+        <div class="paste-row">
+          <input class="input" id="share-input" placeholder="Or paste a share code (SB1:…)" autocomplete="off" spellcheck="false">
+          <button class="btn outline" id="btn-paste-import">Import</button>
+        </div>
+
         <div class="sub">IMPORT FROM TUYA CLOUD</div>
         <details class="help">
           <summary>How do I get these? (one-time setup, about 5 minutes)</summary>
@@ -221,6 +232,29 @@
       </div>
     </div>
   </div>
+  <!-- Share code: QR for phones, text for computers. Hidden again after 60 s. -->
+  <div class="modal" id="share-modal" hidden>
+    <div class="modal-card share-card">
+      <h3>Share devices</h3>
+      <p id="share-count"></p>
+      <div class="qr" id="share-qr"></div>
+      <div class="share-text" id="share-text"></div>
+      <p class="share-warn">Anyone who sees this code can control your plugs from your Wi-Fi.</p>
+      <div class="actions">
+        <span class="share-timer" id="share-timer"></span>
+        <button class="btn outline" id="share-close">Close</button>
+        <button class="btn primary" id="share-copy">Copy code</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Shown over the camera while scanning (the page turns transparent). -->
+  <div class="scan-overlay" id="scan-overlay" hidden>
+    <p>Point the camera at the share code</p>
+    <div class="scan-frame"></div>
+    <button class="btn primary" id="scan-cancel">Cancel</button>
+  </div>
+
   <div class="toast" id="toast"></div>
 
   <script src="app.js"></script>
