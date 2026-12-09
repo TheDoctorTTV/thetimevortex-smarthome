@@ -5,6 +5,7 @@ mod config;
 mod kasa;
 mod scan;
 mod share;
+mod transfer;
 mod tuya;
 mod updates;
 
@@ -25,6 +26,10 @@ struct AppState {
     cfg: Mutex<Config>,
     /// Tuya devices handle one connection at a time; serialize per IP.
     locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    /// Cancels the running Export or Import (only one runs at a time).
+    transfer: Mutex<Option<Arc<tokio::sync::Notify>>>,
+    /// Firewall ports opened for the current import (Linux), closed after it.
+    firewall_open: Mutex<Option<transfer::TempOpen>>,
 }
 
 impl AppState {
@@ -673,6 +678,123 @@ struct ShareCode {
     count: usize,
 }
 
+/* ------------------------------------------------------------ export / import
+   Moving devices to another install with a 6-digit code: see transfer.rs. */
+
+impl AppState {
+    /// Start a new transfer, cancelling any that's still running.
+    fn new_transfer(&self) -> Arc<tokio::sync::Notify> {
+        let fresh = Arc::new(tokio::sync::Notify::new());
+        if let Some(old) = self.transfer.lock().unwrap().replace(fresh.clone()) {
+            old.notify_one();
+        }
+        fresh
+    }
+}
+
+#[derive(Serialize)]
+struct ExportStart {
+    code: String,
+    /// The code as a QR (SBX1:123456): always small, whatever the device count.
+    svg: String,
+    count: usize,
+}
+
+/// Make a new 6-digit code for an export. `export_send` then does the work.
+#[tauri::command]
+fn export_start(state: State<'_, AppState>) -> Result<ExportStart, String> {
+    let count = state.config().devices.len();
+    if count == 0 {
+        return Err("There are no devices to export yet".into());
+    }
+    let code = transfer::new_code();
+    let svg = share::qr_svg(&format!("{}{code}", transfer::QR_PREFIX))?;
+    Ok(ExportStart { code, svg, count })
+}
+
+/// Find the device waiting with this code and send it the device list.
+/// Returns the address it went to.
+#[tauri::command]
+async fn export_send(state: State<'_, AppState>, code: String) -> Result<String, String> {
+    let code = transfer::parse_code(&code)?;
+    let payload = share::encode(&state.config().devices)?;
+    let cancel = state.new_transfer();
+    let mut targets: Vec<std::net::Ipv4Addr> = scan::lan_hosts();
+    let peers = transfer::tailscale_peers().await;
+    if !peers.is_empty() {
+        info!("Export: also trying {} Tailscale device(s)", peers.len());
+    }
+    targets.extend(peers);
+    targets.sort();
+    targets.dedup();
+    transfer::send(&code, &payload, targets, cancel).await
+}
+
+/// Whether this device can receive an import (see `transfer::listen_check`).
+#[tauri::command]
+fn import_check() -> transfer::ListenCheck {
+    transfer::listen_check()
+}
+
+/// Wait for the exporting device and return the share code it sent; the UI
+/// then previews and imports it like a pasted code.
+#[tauri::command]
+async fn import_receive(state: State<'_, AppState>, code: String) -> Result<String, String> {
+    let check = transfer::listen_check();
+    if !check.can_listen {
+        return Err(check.reason);
+    }
+    let code = transfer::parse_code(&code)?;
+    let cancel = state.new_transfer();
+    let received = transfer::receive(&code, cancel).await?;
+    share::decode(&received)?; // check it before the UI previews it
+    Ok(received)
+}
+
+/// Open the firewall for one import: one password prompt, then wait until the
+/// rule is in place. Returns the new check (can_listen = true) when it worked.
+#[tauri::command]
+async fn firewall_open_temp(state: State<'_, AppState>) -> Result<transfer::ListenCheck, String> {
+    let check = transfer::listen_check();
+    if check.can_listen {
+        return Ok(check);
+    }
+    if let Some(old) = state.firewall_open.lock().unwrap().take() {
+        old.close();
+    }
+    let mut open = transfer::open_temporarily(&check.firewall)?;
+    // Up to 90 s to type the password.
+    for _ in 0..180 {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let now = transfer::listen_check();
+        if now.can_listen {
+            info!("Import: firewall ports open until this import ends");
+            *state.firewall_open.lock().unwrap() = Some(open);
+            return Ok(now);
+        }
+        if open.exited() == Some(false) {
+            return Err("The firewall wasn't changed (the password prompt was cancelled or failed)".into());
+        }
+    }
+    open.close();
+    Err("Timed out waiting for the password".into())
+}
+
+/// Close ports opened by `firewall_open_temp` (no-op if none are open).
+#[tauri::command]
+fn firewall_close_temp(state: State<'_, AppState>) {
+    if let Some(open) = state.firewall_open.lock().unwrap().take() {
+        open.close();
+    }
+}
+
+#[tauri::command]
+fn transfer_cancel(state: State<'_, AppState>) {
+    if let Some(t) = state.transfer.lock().unwrap().take() {
+        t.notify_one();
+    }
+}
+
 /// The share code (text + QR code) for every saved device.
 #[tauri::command]
 fn share_code(state: State<'_, AppState>) -> Result<ShareCode, String> {
@@ -752,6 +874,8 @@ pub fn run() {
                 dir,
                 cfg: Mutex::new(cfg),
                 locks: Mutex::new(HashMap::new()),
+                transfer: Mutex::new(None),
+                firewall_open: Mutex::new(None),
             });
             Ok(())
         })
@@ -775,6 +899,13 @@ pub fn run() {
             share_code,
             preview_share,
             import_share,
+            export_start,
+            export_send,
+            import_check,
+            import_receive,
+            transfer_cancel,
+            firewall_open_temp,
+            firewall_close_temp,
         ])
         .run(tauri::generate_context!())
         .expect("error while running TheTimeVortex SmartHome");

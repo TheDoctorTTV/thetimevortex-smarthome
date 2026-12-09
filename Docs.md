@@ -54,7 +54,7 @@ every platform. CSS rearranges it based on the screen width:
   the Add devices sheet, unless a scan is running. The editor only closes with
   Cancel, Save or Remove, so a stray click can't throw away typing.
 - **Settings.** Each section is a collapsible `<details class="card">`:
-  Theme, General, Network scan, Share & import, and Import from Tuya cloud.
+  Theme, General, Network scan, Export & import, and Import from Tuya cloud.
   The collapsed header shows the current value where it helps (theme name,
   scan interval). Which cards are open is kept in `localStorage`
   (`settings-open`). It's specific to each install and isn't saved to the
@@ -428,25 +428,114 @@ is sent to the page as `update-progress` events.
 
 ## Sharing devices between installs
 
-**Settings → Share & import** (About → ⚙) copies the device list (names, IDs,
+**Settings → Export & import** (About → ⚙) copies the device list (names, IDs,
 protocols, IPs, and for Tuya the local keys, protocol version and switch
-data point) to TheTimeVortex SmartHome on another phone
-or computer. Nothing goes over the network: the data travels as a code.
-Settings such as the theme are not shared.
+data point) to TheTimeVortex SmartHome on another phone or computer. Settings
+such as the theme are not shared. Code: `src-tauri/src/transfer.rs`, plus the
+`export_*`, `import_*` and `transfer_cancel` commands in `lib.rs`.
 
-- **Show share code** shows the list as a QR code and as text (`SB1:…`). The
-  window closes itself after 60 seconds, because the code contains the local
-  keys in readable form.
-- **Scan share code** (phones only) opens the camera through
-  `tauri-plugin-barcode-scanner`. The scan runs in *windowed* mode: the camera
-  is drawn behind the page, which turns transparent (`html.scanning`), so our
-  own Cancel button stays on top. The camera permission is requested on the
-  first scan.
-- **Paste** the text code into the box on any device, then click **Import**.
+### Export and Import with a 6-digit code
 
-Importing shows what will change first, then adds new devices and updates
-existing ones by device ID. It **never removes** a device. Empty fields in the
-code (for example a device with no IP yet) don't overwrite what's already
+```
+Export (e.g. the PC)                         Import (e.g. the phone)
+shows "042 917" + QR (SBX1:042917)
+                                             scan the QR, or type 042917
+                                             → listen on 47820 (…47824 if busy)
+search, outgoing only:
+ ├─ the local network (same /22 as the scan)
+ └─ Tailscale peers (`tailscale status --json`)
+SPAKE2 with the code ◀────────────────────────▶ same strong 32-byte key
+AES-256-GCM device list ───────────────────────▶ decrypt → preview → Import
+"Sent to <ip> ✓" ◀──────────── encrypted "ok"
+```
+
+- **The QR is only the code** (`SBX1:` + 6 digits), so it's always small,
+  however many devices there are. The old design put the whole device list
+  in the QR; with 8 devices it reached about 157 × 157 squares, too dense for
+  a camera to read off a screen.
+- **The importer listens, the exporter connects out.** Outgoing connections
+  pass through firewalls, so any PC can export without opening ports. Ports
+  are fixed (47820–47824) because the exporter has to know where to look; a
+  random port couldn't be found when the code is typed instead of scanned.
+- **Finding the importer.** The exporter connects to every address of its
+  local network(s) and every Tailscale peer on all five ports at once (384 at
+  a time, 300 ms timeout), then hands each open connection to the protocol.
+  It repeats until it succeeds, for up to 2 minutes. Tailscale peers come
+  from the `tailscale` command-line tool on desktops; without it, only the
+  local network is searched. Android can't run that tool, so phone → phone
+  only works on the same Wi-Fi.
+- **Why 6 digits are safe.** The code is never the key. Both sides run SPAKE2
+  (crate `spake2`), a password-authenticated key exchange: each sends one
+  33-byte message and both get the same 32-byte key only if their codes
+  match. A recording of the traffic can't be used to test codes afterwards.
+  Someone pretending to be the other side gets one guess per attempt:
+  **Import stops at the first wrong code** (usually a typo, so you just enter
+  it again), and Export gives up after 3.
+- **Encryption.** The device list (the same `SB1:` text code as below) is sent
+  with AES-256-GCM using that key. The importer answers with an encrypted
+  `ok`, which only works with the right key, so Export only reports success
+  when the right device received it. Each transfer has a fresh key and each
+  direction sends one message, so the fixed nonces are never reused.
+- **Wire format** over TCP, every message is a 4-byte big-endian length plus
+  bytes: `SBX1`+SPAKE2 msg →, ← `SBX1`+SPAKE2 msg, encrypted list →,
+  ← encrypted `ok`. Each step has an 8 s timeout. Connections that don't speak
+  this (port scans, other programs) are dropped without counting as a guess.
+- **Lifetime.** Both dialogs count down 2:00. Closing a dialog cancels the
+  transfer (`transfer_cancel`), and starting a new one cancels the old one.
+- **Scanning** uses `tauri-plugin-barcode-scanner` in *windowed* mode: the
+  camera is drawn behind the page, which turns transparent
+  (`html.scanning`), so the app's Cancel button stays on top. An `SBX1:` QR
+  fills in the code and starts the import; an old `SB1:` QR imports directly.
+
+### Importing on a Linux PC with a firewall
+
+Importing only works if the other device can connect *in*. Before
+listening, `listen_check` looks for a firewall without needing root:
+
+| Firewall | How it's detected | Allowed when |
+|---|---|---|
+| ufw | `/etc/ufw/ufw.conf` has `ENABLED=yes` and `/etc/default/ufw` has an input policy other than `ACCEPT` | a rule in `/etc/ufw/user.rules` or `user6.rules` accepts TCP on 47820 (any interface) |
+| firewalld | `systemctl is-active firewalld` | `firewall-cmd --query-port=47820/tcp` says yes |
+
+If a firewall would block it, Import can't start yet, and the dialog says so
+in one line (exporting still works). There are three ways on:
+
+1. **Open the firewall for this import** (shown when `pkexec` exists).
+   One password prompt through the desktop's polkit dialog, then the ports
+   close again by themselves (`firewall_open_temp` / `firewall_close_temp`,
+   `TempOpen` in `transfer.rs`):
+   - **ufw** has no timed rules, so `pkexec /bin/sh -c <script>` runs a
+     tiny root script: `ufw allow proto tcp to any port 47820:47824`, wait
+     until a "done" file exists (the app creates it in the temp folder when
+     the import ends, succeeds or is closed) or 135 s pass, then
+     `ufw delete allow …`. The script does the cleanup, so the ports close
+     even if the app crashes, and the password is asked only once.
+   - **firewalld** has timed rules: `pkexec firewall-cmd
+     --add-port=47820-47824/tcp --timeout=135s`.
+   - The app waits up to 90 s for the password, re-reading the firewall
+     every 0.5 s. A cancelled prompt shows "The firewall wasn't changed".
+2. **A text code** from the other device (always works, no ports).
+3. **Open it permanently (not recommended)**: commands to copy (ufw:
+   Tailscale-only or every network, plus undo; firewalld: add/remove), then
+   **Check again**. Not recommended because the ports stay open.
+
+Raw nftables/iptables rules can't be read without root, so they aren't
+detected.
+
+Windows shows its own "Allow access?" prompt the first time something
+listens. Android has no incoming firewall.
+
+### Text code (fallback)
+
+Under **Can't connect? Use a text code instead**: **Copy text code** copies
+the whole list as text (`SB1:…`) to the clipboard, and the box below takes a
+pasted one. It works with no network connection between the devices at all,
+for example when the receiving PC has a firewall. It contains the local keys
+in readable form, so send it only to yourself.
+
+Importing (either way) shows what will change first, then adds new devices
+and updates existing ones by device ID. It **never removes** a device. Empty
+fields (for example a device with no IP yet) don't overwrite what's already
 there, and `auto` doesn't overwrite a detected protocol version.
 
 ### Format
@@ -457,16 +546,13 @@ would use `SB2:` so old codes are never misread. Adding the `protocol` field
 in 0.3.0 didn't need `SB2`: older versions ignore fields they don't know, and
 codes from before 0.3.0 get their protocol filled in the same way as old
 configs (see [Device protocols](#device-protocols)). Code: `src-tauri/src/share.rs`
-(encode, QR, decode and validate, merge) and the `share_code`,
+(encode, decode and validate, merge) and the `share_code`,
 `preview_share` and `import_share` commands in `lib.rs`.
-
-A QR code holds about 12 devices (around 650 characters for 4). Past that the
-QR is left out and only the text code is shown.
 
 ### Files
 
-- `src-tauri/Cargo.toml`: `qrcode` (SVG only) and `base64`; the scanner
-  plugin is a phone-only dependency.
+- `src-tauri/Cargo.toml`: `qrcode` (SVG only), `base64` and `spake2`; the
+  scanner plugin is a phone-only dependency.
 - `src-tauri/capabilities/mobile.json`: grants `barcode-scanner:default` on
   Android/iOS only.
 - `src-tauri/gen/android/app/proguard-mlkit.pro`: keeps the constructors of
@@ -490,7 +576,7 @@ The app is **TheTimeVortex SmartHome**, with the app ID
   folder is left in place.
 - **Android:** a new app ID is a different app to Android, so it installs next
   to the old one instead of updating it, and can't read the old one's data.
-  Move the devices over with a share code, then uninstall the old app.
+  Move the devices over with a text code (the old app only has those), then uninstall the old app.
 - The Kotlin package folder is
   `src-tauri/gen/android/app/src/main/java/com/thetimevortex/smarthome/`.
 - The release signing key's alias is still `switchboard`. It's only a label

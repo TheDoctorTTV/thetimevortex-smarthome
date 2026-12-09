@@ -87,7 +87,7 @@ fn lan_nets() -> Vec<(Ipv4Addr, Ipv4Addr)> {
 }
 
 /// The IPv4 hosts on this machine's LAN(s), excluding itself.
-fn lan_hosts() -> Vec<Ipv4Addr> {
+pub fn lan_hosts() -> Vec<Ipv4Addr> {
     let mut hosts = Vec::new();
     for (ip, netmask) in lan_nets() {
         // Sweep at most a /22 (1022 hosts); fall back to the /24 around us.

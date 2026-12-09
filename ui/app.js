@@ -668,40 +668,155 @@ async function importCloud() {
   });
 }
 
-/* ================================================================ sharing
-   Share code = the device list as text ("SB1:…"), also drawn as a QR code.
-   Phones scan the QR code; computers paste the text. Importing adds or
-   updates devices by ID and never removes any. */
+/* ================================================================ export / import
+   Export shows a one-time 6-digit code (and the same code as a QR). Import
+   takes the code; the two devices then connect directly and the device list
+   is sent encrypted (transfer.rs). The text code ("SB1:…") is the fallback
+   when they can't reach each other. Importing adds or updates devices by ID
+   and never removes any. */
 
-let shareTimer = null;
+let xferTimer = null;
 
-async function showShare() {
-  let s;
-  try { s = await invoke("share_code"); }
-  catch (e) { toast(errText(e), true); return; }
-  $("#share-count").textContent = s.svg
-    ? `${s.count} device${s.count === 1 ? "" : "s"}. On your phone: About → ⚙ Settings → Share & import → Scan share code.`
-    : `${s.count} devices is too many for one QR code. Copy the text code and paste it on the other device instead.`;
-  $("#share-qr").innerHTML = s.svg.replace(/^<\?xml[^>]*>\s*/, "");
-  $("#share-qr").hidden = !s.svg;
-  $("#share-text").textContent = s.code;
-  $("#share-modal").hidden = false;
-  // Don't leave the keys on screen: close after 60 s.
-  let left = 60;
+// Count down from 2:00 in `el`, the transfer's lifetime.
+function startCountdown(el) {
+  clearInterval(xferTimer);
+  let left = 120;
   const tick = () => {
-    $("#share-timer").textContent = `Hides in ${left} s`;
-    if (left-- <= 0) closeShare();
+    el.textContent = left > 0 ? `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}` : "";
+    if (left-- <= 0) clearInterval(xferTimer);
   };
-  clearInterval(shareTimer);
   tick();
-  shareTimer = setInterval(tick, 1000);
+  xferTimer = setInterval(tick, 1000);
 }
 
-function closeShare() {
-  clearInterval(shareTimer);
-  $("#share-modal").hidden = true;
-  $("#share-qr").innerHTML = "";
-  $("#share-text").textContent = "";
+function stopCountdown() {
+  clearInterval(xferTimer);
+  $("#ex-timer").textContent = "";
+  $("#im-timer").textContent = "";
+}
+
+function setStatus(el, text, kind = "") {
+  el.className = `xfer-status ${kind}`;
+  el.innerHTML = (kind === "busy" ? '<span class="spin"></span>' : "") + esc(text);
+}
+
+const isCancel = (e) => errText(e) === "Cancelled";
+
+async function openExport() {
+  let s;
+  try { s = await invoke("export_start"); }
+  catch (e) { toast(errText(e), true); return; }
+  $("#ex-count").textContent = `${s.count} device${s.count === 1 ? "" : "s"}. On the other device: Settings → Export & import → Import, then scan this QR or type the code.`;
+  $("#ex-code").textContent = `${s.code.slice(0, 3)} ${s.code.slice(3)}`;
+  $("#ex-qr").innerHTML = s.svg.replace(/^<\?xml[^>]*>\s*/, "");
+  $("#ex-close").textContent = "Cancel";
+  setStatus($("#ex-status"), "Looking for the other device…", "busy");
+  $("#export-modal").hidden = false;
+  startCountdown($("#ex-timer"));
+  try {
+    const where = await invoke("export_send", { code: s.code });
+    setStatus($("#ex-status"), `Sent to ${where} ✓`, "ok");
+    toast("Devices exported");
+  } catch (e) {
+    if (isCancel(e)) return;
+    setStatus($("#ex-status"), errText(e), "bad");
+  } finally {
+    stopCountdown();
+  }
+  $("#ex-close").textContent = "Done";
+}
+
+function closeExport() {
+  invoke("transfer_cancel").catch(() => {});
+  stopCountdown();
+  $("#export-modal").hidden = true;
+  $("#ex-qr").innerHTML = "";
+  $("#ex-code").textContent = "";
+}
+
+// Opens the Import dialog. On a Linux PC with a firewall, explains why it
+// can't receive and lists the optional (not recommended) firewall commands.
+async function openImport(prefill) {
+  $("#import-modal").hidden = false;
+  let check;
+  try { check = await invoke("import_check"); }
+  catch { check = { can_listen: true, commands: [] }; }
+  $("#im-blocked").hidden = check.can_listen;
+  $("#im-form").hidden = !check.can_listen;
+  if (!check.can_listen) {
+    $("#im-reason").textContent = check.reason;
+    $("#im-temp").hidden = !check.can_open_temp;
+    $("#im-commands").innerHTML = check.commands.map((c, i) => `
+      <div class="fw-cmd">
+        <div class="fw-label">${esc(c.label)}</div>
+        <div class="fw-row"><code>${esc(c.command)}</code><button class="btn outline" data-copy-cmd="${i}">Copy</button></div>
+      </div>`).join("");
+    $("#im-commands").dataset.cmds = JSON.stringify(check.commands.map((c) => c.command));
+    return;
+  }
+  const code = $("#im-code");
+  code.value = prefill || "";
+  code.disabled = false;
+  $("#im-start").disabled = false;
+  $("#im-scan").hidden = !isMobile();
+  $("#im-close").textContent = "Cancel";
+  setStatus($("#im-status"), "");
+  if (prefill) startImport();
+  else code.focus();
+}
+
+async function startImport() {
+  const code = $("#im-code").value;
+  if (code.replace(/\D/g, "").length !== 6) { toast("Enter the 6-digit code shown on the exporting device", true); return; }
+  $("#im-code").disabled = true;
+  $("#im-start").disabled = true;
+  setStatus($("#im-status"), "Waiting for the other device to connect…", "busy");
+  startCountdown($("#im-timer"));
+  let text = null;
+  try {
+    text = await invoke("import_receive", { code });
+  } catch (e) {
+    if (isCancel(e)) return;
+    setStatus($("#im-status"), errText(e), "bad");
+    $("#im-code").disabled = false;
+    $("#im-start").disabled = false;
+    return;
+  } finally {
+    stopCountdown();
+    invoke("firewall_close_temp").catch(() => {});
+  }
+  $("#import-modal").hidden = true;
+  await importCode(text);
+}
+
+// Linux with a firewall: open the ports for this one import. The password is
+// asked once; the backend closes them again when the import ends.
+async function openFirewallTemp() {
+  await withSpinner($("#im-open"), async () => {
+    try {
+      await invoke("firewall_open_temp");
+      toast("Firewall open for this import");
+      await openImport();
+    } catch (e) {
+      toast(errText(e), true);
+    }
+  });
+}
+
+function closeImport() {
+  invoke("transfer_cancel").catch(() => {});
+  invoke("firewall_close_temp").catch(() => {});
+  stopCountdown();
+  $("#import-modal").hidden = true;
+}
+
+async function copyTextCode() {
+  try {
+    const s = await invoke("share_code");
+    await copyText(s.code, "Text code copied. It contains your local keys: paste it only on your own devices.");
+  } catch (e) {
+    toast(errText(e), true);
+  }
 }
 
 async function importCode(code) {
@@ -725,7 +840,9 @@ async function importCode(code) {
   }
 }
 
-async function scanShare() {
+// Scan a QR with the phone camera. An Export QR (SBX1:123456) fills in the
+// code and starts the import; an old text-code QR (SB1:…) imports directly.
+async function scanQr() {
   try {
     const perm = await invoke("plugin:barcode-scanner|request_permissions");
     if (perm?.camera !== "granted") {
@@ -749,7 +866,16 @@ async function scanShare() {
     document.documentElement.classList.remove("scanning");
     $("#scan-overlay").hidden = true;
   }
-  if (content) await importCode(content);
+  if (!content) return;
+  if (content.startsWith("SBX1:")) {
+    $("#im-code").value = content.slice(5);
+    startImport();
+  } else if (content.startsWith("SB1:")) {
+    closeImport();
+    await importCode(content);
+  } else {
+    toast("That QR code isn't from TheTimeVortex SmartHome", true);
+  }
 }
 
 /* ================================================================ settings */
@@ -1021,7 +1147,7 @@ function renderAbout() {
   if (!pill.classList.contains("ok") && !pill.classList.contains("warn")) pill.lastElementChild.textContent = `v${info.version}`;
   $("#about-platform").textContent = info.platform ? platformName() : "—";
   $("#upd-pre").checked = !!cfg.settings.update_prerelease;
-  $("#btn-scan-share").hidden = !isMobile();
+  $("#im-scan").hidden = !isMobile();
 }
 
 /* ================================================================ wiring */
@@ -1094,10 +1220,21 @@ function wire() {
     k.type = k.type === "password" ? "text" : "password";
   };
   $("#btn-scan").onclick = scanNetwork;
-  $("#btn-share").onclick = showShare;
-  $("#share-close").onclick = closeShare;
-  $("#share-copy").onclick = () => copyText($("#share-text").textContent, "Share code copied");
-  $("#btn-scan-share").onclick = scanShare;
+  $("#btn-xfer-export").onclick = openExport;
+  $("#ex-close").onclick = closeExport;
+  $("#btn-xfer-import").onclick = () => openImport();
+  $("#im-start").onclick = startImport;
+  $("#im-code").addEventListener("keydown", (e) => { if (e.key === "Enter") startImport(); });
+  $("#im-close").onclick = closeImport;
+  $("#im-close-blocked").onclick = closeImport;
+  $("#im-recheck").onclick = () => openImport();
+  $("#im-open").onclick = openFirewallTemp;
+  $("#im-scan").onclick = scanQr;
+  $("#im-commands").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-copy-cmd]");
+    if (b) copyText(JSON.parse($("#im-commands").dataset.cmds)[Number(b.dataset.copyCmd)], "Command copied");
+  });
+  $("#btn-copy-text").onclick = copyTextCode;
   $("#scan-cancel").onclick = () => invoke("plugin:barcode-scanner|cancel").catch(() => {});
   $("#btn-paste-import").onclick = () => importCode($("#share-input").value);
   $("#share-input").addEventListener("keydown", (e) => { if (e.key === "Enter") importCode(e.target.value); });
@@ -1290,6 +1427,20 @@ function demoInvoke(cmd, args = {}) {
       for (let y = 0; y < 25; y++) for (let x = 0; x < 25; x++) if ((x * 7 + y * 13 + x * y) % 3 === 0) rects += `<rect x="${x + 2}" y="${y + 2}" width="1" height="1"/>`;
       return Promise.resolve({ code, count: D.cfg.devices.length, svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 29 29"><rect width="29" height="29" fill="#fff"/>${rects}</svg>` });
     }
+    case "export_start": return Promise.resolve({ code: "042917", count: D.cfg.devices.length,
+      svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 29 29"><rect width="29" height="29" fill="#fff"/><rect x="3" y="3" width="7" height="7"/><rect x="19" y="3" width="7" height="7"/><rect x="3" y="19" width="7" height="7"/><rect x="13" y="13" width="3" height="3"/></svg>` });
+    case "export_send": return new Promise((res, rej) => { D.cancel = () => rej("Cancelled"); setTimeout(() => res("10.0.0.42"), 4000); });
+    case "firewall_open_temp": return wait(1200).then(() => { D.blocked = false; return { can_listen: true, firewall: "ufw", reason: "", commands: [], can_open_temp: false }; });
+    case "firewall_close_temp": return Promise.resolve();
+    case "import_check": return Promise.resolve(D.blocked
+      ? { can_listen: false, firewall: "ufw", can_open_temp: true, reason: "This PC's firewall (ufw) blocks incoming connections, so the other device can't reach it. Exporting still works.",
+          commands: [{ label: "Allow only over Tailscale", command: "sudo ufw allow in on tailscale0 proto tcp to any port 47820:47824 comment 'SmartHome import'" },
+            { label: "Allow on every network", command: "sudo ufw allow proto tcp to any port 47820:47824 comment 'SmartHome import'" },
+            { label: "Undo (remove the rule again)", command: "sudo ufw delete allow proto tcp to any port 47820:47824" }] }
+      : { can_listen: true, firewall: "", reason: "", commands: [] });
+    case "import_receive": return new Promise((res, rej) => { D.cancel = () => rej("Cancelled");
+      setTimeout(() => res("SB1:" + btoa(JSON.stringify({ devices: D.cfg.devices })).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")), 2500); });
+    case "transfer_cancel": D.cancel?.(); return Promise.resolve();
     case "preview_share":
     case "import_share": {
       let incoming;

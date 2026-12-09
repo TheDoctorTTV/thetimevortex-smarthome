@@ -150,17 +150,22 @@
         </details>
 
         <details class="card" data-card="share">
-          <summary><span>Share &amp; import</span></summary>
+          <summary><span>Export &amp; import</span></summary>
           <div class="card-body">
-            <p class="hint">Copy your devices, keys included, to the app on your phone or another computer. Nothing is sent over the network.</p>
+            <p class="hint">Move your devices, keys included, to the app on another phone or computer. The two connect directly over your Wi-Fi or Tailscale, protected by a one-time 6-digit code. Nothing goes through the internet.</p>
             <div class="row-buttons">
-              <button class="btn primary" id="btn-share">Show share code</button>
-              <button class="btn secondary" id="btn-scan-share" hidden>Scan share code</button>
+              <button class="btn primary" id="btn-xfer-export">Export</button>
+              <button class="btn secondary" id="btn-xfer-import">Import</button>
             </div>
-            <div class="paste-row">
-              <input class="input" id="share-input" placeholder="Or paste a share code (SB1:…)" autocomplete="off" spellcheck="false">
-              <button class="btn outline" id="btn-paste-import">Import</button>
-            </div>
+            <details class="help text-code">
+              <summary>Can't connect? Use a text code instead</summary>
+              <p class="muted">The text code holds the whole device list, keys included, so send it only to yourself.</p>
+              <div class="row-buttons"><button class="btn outline" id="btn-copy-text">Copy text code</button></div>
+              <div class="paste-row">
+                <input class="input" id="share-input" placeholder="Paste a text code (SB1:…)" autocomplete="off" spellcheck="false">
+                <button class="btn outline" id="btn-paste-import">Import</button>
+              </div>
+            </details>
           </div>
         </details>
 
@@ -400,25 +405,60 @@
     </div>
   </div>
 
-  <!-- Share code: QR for phones, text for computers. Hidden again after 60 s. -->
-  <div class="modal" id="share-modal" hidden>
+  <!-- Export: a one-time 6-digit code (and the same code as a QR) while
+       this device searches for the importing one. See transfer.rs. -->
+  <div class="modal" id="export-modal" hidden>
     <div class="modal-card share-card">
-      <h3>Share devices</h3>
-      <p id="share-count"></p>
-      <div class="qr" id="share-qr"></div>
-      <div class="share-text" id="share-text"></div>
-      <p class="share-warn">Anyone who sees this code can control your devices from your Wi-Fi.</p>
+      <h3>Export devices</h3>
+      <p id="ex-count"></p>
+      <div class="big-code" id="ex-code"></div>
+      <div class="qr small" id="ex-qr"></div>
+      <p class="xfer-status" id="ex-status"></p>
       <div class="actions">
-        <span class="share-timer" id="share-timer"></span>
-        <button class="btn outline" id="share-close">Close</button>
-        <button class="btn primary" id="share-copy">Copy code</button>
+        <span class="share-timer" id="ex-timer"></span>
+        <button class="btn outline" id="ex-close">Cancel</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Import: enter or scan the exporter's code, then wait for it to connect. -->
+  <div class="modal" id="import-modal" hidden>
+    <div class="modal-card share-card">
+      <h3>Import devices</h3>
+      <div id="im-blocked" hidden>
+        <p class="warn-box" id="im-reason"></p>
+        <div id="im-temp">
+          <button class="btn primary wide" id="im-open">Open the firewall for this import</button>
+          <p class="muted small">Asks for your password once. Closes again when the import ends (2 min at most).</p>
+        </div>
+        <p class="muted small">Or paste a text code from the other device in Export &amp; import.</p>
+        <details class="help">
+          <summary>Open it permanently (not recommended)</summary>
+          <p class="muted small">Stays open until you undo it.</p>
+          <div id="im-commands"></div>
+        </details>
+        <div class="actions">
+          <button class="btn outline" id="im-recheck">Check again</button>
+          <button class="btn outline" id="im-close-blocked">Close</button>
+        </div>
+      </div>
+      <div id="im-form">
+        <p>On the other device, open Export. Then scan its QR code or type its 6-digit code here.</p>
+        <input class="input code-input" id="im-code" inputmode="numeric" maxlength="7" placeholder="123 456" autocomplete="off">
+        <p class="xfer-status" id="im-status"></p>
+        <div class="actions">
+          <span class="share-timer" id="im-timer"></span>
+          <button class="btn outline" id="im-close">Cancel</button>
+          <button class="btn secondary" id="im-scan" hidden>Scan QR</button>
+          <button class="btn primary" id="im-start">Start</button>
+        </div>
       </div>
     </div>
   </div>
 
   <!-- Shown over the camera while scanning (the page turns transparent). -->
   <div class="scan-overlay" id="scan-overlay" hidden>
-    <p>Point the camera at the share code</p>
+    <p>Point the camera at the code on the exporting device</p>
     <div class="scan-frame"></div>
     <button class="btn primary" id="scan-cancel">Cancel</button>
   </div>
