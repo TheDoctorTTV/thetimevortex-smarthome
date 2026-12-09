@@ -1,6 +1,6 @@
 [package]
 name = "thetimevortex-smarthome"
-version = "0.3.0-alpha1"
+version = "0.3.1-alpha1"
 description = "Local network control for smart home devices, with no cloud servers"
 authors = ["TheDoctorTTV"]
 edition = "2021"
