@@ -1,6 +1,7 @@
 //! Copying the device list to another install as a share code.
 //!
-//! A share code is `SB1:` followed by the device list as URL-safe base64 JSON.
+//! A share code is `SB1:` followed by the device list (and groups) as
+//! URL-safe base64 JSON.
 //! It's shown as a QR code (phones scan it) and as text (to paste on a PC).
 //! `SB1` is a format version, so the format can change later without old
 //! codes being misread.
@@ -9,7 +10,7 @@
 //! control the devices from the same network. The UI only shows it on request
 //! and hides it again after a minute.
 
-use crate::config::Device;
+use crate::config::{Config, Device, Group};
 use crate::tuya;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use qrcode::{render::svg, EcLevel, QrCode};
@@ -18,14 +19,20 @@ use serde::{Deserialize, Serialize};
 const PREFIX: &str = "SB1:";
 const VERSIONS: [&str; 4] = ["auto", "3.3", "3.4", "3.5"];
 
-#[derive(Serialize, Deserialize)]
-struct Payload {
-    devices: Vec<Device>,
+/// What a share code carries. `groups` came later: codes without it still
+/// read (`serde(default)`), and older versions reading a newer code just
+/// ignore the field, so the format stays `SB1`.
+#[derive(Default, Serialize, Deserialize)]
+pub struct Payload {
+    pub devices: Vec<Device>,
+    #[serde(default)]
+    pub groups: Vec<Group>,
 }
 
-/// The share code for these devices.
-pub fn encode(devices: &[Device]) -> Result<String, String> {
-    let json = serde_json::to_vec(&Payload { devices: devices.to_vec() }).map_err(|e| e.to_string())?;
+/// The share code for these devices and groups.
+pub fn encode(cfg: &Config) -> Result<String, String> {
+    let payload = Payload { devices: cfg.devices.clone(), groups: cfg.groups.clone() };
+    let json = serde_json::to_vec(&payload).map_err(|e| e.to_string())?;
     Ok(format!("{PREFIX}{}", URL_SAFE_NO_PAD.encode(json)))
 }
 
@@ -42,8 +49,9 @@ pub fn qr_svg(code: &str) -> Result<String, String> {
         .build())
 }
 
-/// Read a share code back into devices, checking every field before anything is saved.
-pub fn decode(code: &str) -> Result<Vec<Device>, String> {
+/// Read a share code back into devices and groups, checking every field
+/// before anything is saved.
+pub fn decode(code: &str) -> Result<Payload, String> {
     let code: String = code.chars().filter(|c| !c.is_whitespace()).collect();
     let body = code
         .strip_prefix(PREFIX)
@@ -76,7 +84,19 @@ pub fn decode(code: &str) -> Result<Vec<Device>, String> {
     if out.is_empty() {
         return Err("The share code has no devices in it".into());
     }
-    Ok(out)
+    // Groups need an ID and a name; members are checked against the device
+    // list after merging (Config::tidy_groups).
+    let groups = payload
+        .groups
+        .into_iter()
+        .map(|mut g| {
+            g.id = g.id.trim().to_string();
+            g.name = g.name.trim().to_string();
+            g
+        })
+        .filter(|g| !g.id.is_empty() && !g.name.is_empty())
+        .collect();
+    Ok(Payload { devices: out, groups })
 }
 
 #[derive(Default, Serialize)]
@@ -84,11 +104,34 @@ pub struct MergeResult {
     pub added: usize,
     pub updated: usize,
     pub unchanged: usize,
+    pub groups_added: usize,
+    pub groups_updated: usize,
 }
 
-/// Add new devices and update known ones (matched by ID). Never removes a device.
-/// Empty incoming fields (e.g. no IP yet) don't overwrite what's already here.
-pub fn merge(into: &mut Vec<Device>, incoming: Vec<Device>) -> MergeResult {
+/// Add new devices and groups, and update known ones (matched by ID). Never
+/// removes a device or a group. Empty incoming device fields (e.g. no IP
+/// yet) don't overwrite what's already here; a known group takes the
+/// incoming name and members.
+pub fn merge(into: &mut Config, incoming: Payload) -> MergeResult {
+    let mut r = merge_devices(&mut into.devices, incoming.devices);
+    for new in incoming.groups {
+        match into.groups.iter_mut().find(|g| g.id == new.id) {
+            None => {
+                into.groups.push(new);
+                r.groups_added += 1;
+            }
+            Some(old) if *old != new => {
+                *old = new;
+                r.groups_updated += 1;
+            }
+            Some(_) => {}
+        }
+    }
+    into.tidy_groups();
+    r
+}
+
+fn merge_devices(into: &mut Vec<Device>, incoming: Vec<Device>) -> MergeResult {
     let mut r = MergeResult::default();
     for new in incoming {
         let Some(old) = into.iter_mut().find(|d| d.id == new.id) else {

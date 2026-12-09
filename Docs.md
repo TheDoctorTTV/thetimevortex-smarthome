@@ -370,6 +370,68 @@ close: card box ──ghost shrinks (360 ms)─▶ tile box    card fades out in
   behind.
 - The backdrop's dimming fades in and out with it.
 
+## Groups
+
+A group is a named set of devices controlled together: one tile on Home,
+and one light panel for all its lights. It's mostly for lights, but any
+device can be a member (a group's ⏻ switches plugs too), and a device can
+be in several groups. Members still have their own tiles.
+
+**Stored** in `config.json` as `groups: [{ id, name, members: [device id…] }]`
+(`Group` in `config.rs`). The field came later: `#[serde(default)]` on
+`Config` means older configs load with no groups. The ID is made by the
+backend (`g` + 8 hex digits) and never shown.
+
+**Commands** (`lib.rs`):
+- `save_group` creates a group (empty `id`) or changes one. It trims the
+  name (required), drops members that aren't saved devices and duplicates,
+  and needs at least one member left.
+- `remove_group` removes the group. Its devices stay.
+- `save_device` with a changed ID changes it in every group too, so the
+  device stays in its groups.
+- `remove_device` takes the device out of its groups, and
+  `Config::tidy_groups` drops any group left with no members.
+
+**Home.** Group tiles (`groupTile` in `app.js`) come before the device
+tiles. A second card peeks out behind each one so it reads as "several". A
+group has no status of its own, so the tile works it out from its members:
+- **State:** "All on", "2 of 3 on" or "All off", "Offline" when no member
+  answers, plus the brightness of the first member that's lit. The badge is
+  tinted with that member's color.
+- **⏻:** turns everything off if any member is on, otherwise turns
+  everything on (`setGroupPower`), with all requests sent at once.
+- **Tap:** opens the light panel for the group (`openGroupLight`), if at
+  least one member is a light that has answered. A group of plugs only has
+  its ⏻.
+- **Edit mode:** tapping the tile opens the group editor. Groups aren't
+  reordered with ‹ ›.
+
+**Group editor** (`#group-modal`): opened from **New group** in the ＋
+sheet, or by tapping a group tile in edit mode. It has a name and a
+checklist of saved devices, lights first. Remove asks first and leaves the
+devices alone.
+
+**Light panel for a group.** The panel works on `panelIds()`: one light, or
+the group's members. `panelState()` merges what it shows over the members
+that are lights:
+- The setting shown is the first member that's on, or else the first one.
+- A control only appears if every light has it (dimmable, color,
+  temperature), and the temperature range is the part all of them support.
+- Favourites are per bulb, so a group has none.
+- The panel's ⏻ follows the group's ⏻ rule.
+- Every change goes to all the lights at once (`panelSetLight`). The color
+  picker's live sending (`setLightLive`) also sends to all of them, and
+  waits for every reply before sending the next position.
+
+**Sharing.** Share codes and Export carry groups (`Payload.groups` in
+`share.rs`, `#[serde(default)]`), still as `SB1`:
+- Older codes without groups still import.
+- Older versions reading a newer code just ignore the field.
+- Importing adds new groups and replaces the name and members of known ones
+  (matched by ID). It never removes a group. Members that don't exist after
+  the import are dropped by `tidy_groups`.
+- The import preview and toast also count groups.
+
 ## Light panel
 
 Lights (Kasa bulbs and strips so far) report a `light` object in their
@@ -380,16 +442,63 @@ back into it (see [Morph pop-ups](#morph-pop-ups)):
 | Control | Shown when | Sends (`set_light`) |
 |---|---|---|
 | ⏻ | always | `set_power` |
+| Auto (switch) | Kasa bulbs with adjustable white | `{circadian: true/false}` |
 | Brightness 1–100 % | `dimmable` | `{brightness}` |
 | White / Color tabs | the light can do both | the other tab's current slider value |
 | Warm ↔ cool, `temp_min`–`temp_max` K | `temp`, White tab | `{color_temp}` |
-| Color (hue 0–360°) and Saturation | `color`, Color tab | `{hue, saturation}` |
+| Color picker: saturation × brightness square + hue strip | `color`, Color tab | `{hue, saturation, brightness}`, live while dragging |
 | Favourites | the bulb has saved presets | that preset's brightness + white or color |
 
 - Sliders update their label while dragging and send **one** request when
   released (`change`, not `input`). A request per pixel of dragging would
   flood the bulb.
+- **Color picker.** It works like a paint program's picker. In the square,
+  left → right is saturation 0 → 100 % (white → full color) and top →
+  bottom is brightness 100 → 1 %. The bottom is 1 %, not black, because 0
+  would be off. The strip on the right is hue, 360° at the top down to 0°.
+  - **Drawing.** Both are CSS gradients: black rising from the bottom over a
+    white → hue gradient, and a rainbow strip. JS only changes the square's
+    `--hue` and moves the two thumbs (each filled with the picked color,
+    HSV → HSL in `hsvCss`).
+  - **Brightness is shared.** The square's up-down is the same thing as the
+    Brightness slider, so moving either one moves the other. A light that
+    can't dim gets the square without the dark half (`.no-dim`), and the
+    square only sets saturation.
+  - **Live changes without flooding the bulb.** Unlike the sliders, the
+    picker changes the bulb while you drag (`setLightLive`), but never has
+    more than one request out. While one is on its way, only the newest
+    position is kept, and it goes out when the first is answered, at least
+    `LIVE_GAP_MS` (120 ms) apart. Twenty quick moves become two requests.
+  - **Holding the thumbs still.** While dragging, or while changes are still
+    going out (`pickerDragging`, `live.busy`), `renderLightPanel` leaves the
+    picker and Brightness slider alone. Otherwise a reply for an older
+    position, or an auto refresh, would pull the thumb back under your
+    finger.
+  - **Touch.** `touch-action: none` and pointer capture let a finger drag
+    without Android scrolling the sheet, and keep the drag going when the
+    finger leaves the box.
+  - **Keys.** On the square, ←/→ change saturation and ↑/↓ brightness. On
+    the strip, ↑/↓ change hue. Shift makes the steps 10 instead of 2.
 - Every change also turns the light on, like the Kasa app. The fade is 300 ms.
+- **Auto (circadian).** This is the bulb's own automatic mode (probably
+  what the Kasa app and SmartThings turn on for automatic temperature;
+  not checked against them). The bulb sets its temperature **and**
+  brightness from its clock and the location stored at Kasa setup, so it
+  keeps working with the app closed and needs no schedule or open port.
+  - **On:** `transition_light_state {"mode": "circadian"}`.
+  - **Off:** `mode: "normal"` plus the brightness and temperature it has at
+    that moment, so the light stays as it looks instead of jumping.
+  - **Reading it:** `Light.circadian` comes from `light_state.mode`, or
+    from `dft_on_state.mode` while the bulb is off.
+  - **Any manual change ends it.** A change sent without `mode` (brightness,
+    temperature, color, a favourite) makes the bulb switch back to
+    `"normal"` by itself, and the switch follows on the next status.
+  - **Tested** on a KL125 (fw 1.1.1) on 2026-12-09. At 6:19 PM in December
+    it chose 2700 K at 5 %. Offered for Kasa bulbs (`kind` bulb, not
+    strips) that have adjustable white. Others answer "This light has no
+    automatic mode".
+  - **Where it shows.** Tiles show "On · Auto · 5 %". A group's switch is on
+    only when every light is in Auto, and flipping it sends to all of them.
 - **Color vs. white:** Kasa bulbs are in white mode when `color_temp` is
   above 0, and in color mode when it's 0. `set_light` sends `color_temp: 0`
   together with hue/saturation; without it the bulb ignores the color.
@@ -619,7 +728,7 @@ is sent to the page as `update-progress` events.
 
 **Settings → Export & import** (About → ⚙) copies the device list (names, IDs,
 protocols, IPs, and for Tuya the local keys, protocol version and switch
-data point) to TheTimeVortex SmartHome on another phone or computer. Settings
+data point) and the [groups](#groups) to TheTimeVortex SmartHome on another phone or computer. Settings
 such as the theme are not shared. Code: `src-tauri/src/transfer.rs`, plus the
 `export_*`, `import_*` and `transfer_cancel` commands in `lib.rs`.
 

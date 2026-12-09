@@ -143,6 +143,10 @@ pub struct Light {
     pub temp_max: u16,
     /// The 4 favourite settings saved in the Kasa app (`preferred_state`).
     pub presets: Vec<Shade>,
+    /// In the bulb's own automatic mode (`mode: "circadian"`, "Auto" in the
+    /// app): it sets its temperature and brightness from its clock and the
+    /// location stored at Kasa setup. Any manual change ends it.
+    pub circadian: bool,
 }
 
 /// Bulbs don't report their color temperature range, so it comes from the
@@ -183,6 +187,10 @@ fn shade_from(v: &Value) -> Shade {
 fn parse_light(s: &Value, ls: &Value, model: &str) -> Light {
     let flag = |k: &str| s.get(k).and_then(Value::as_i64) == Some(1);
     let shade = shade_from(ls.get("dft_on_state").unwrap_or(ls));
+    // `mode` is next to the setting: in light_state while on, presumably in
+    // dft_on_state while off; look in both.
+    let mode = ls.get("mode").or_else(|| ls.get("dft_on_state").and_then(|d| d.get("mode")));
+    let circadian = mode.and_then(Value::as_str) == Some("circadian");
     let (temp_min, temp_max) = temp_range(model);
     let presets = s
         .get("preferred_state")
@@ -197,6 +205,7 @@ fn parse_light(s: &Value, ls: &Value, model: &str) -> Light {
         temp_min,
         temp_max,
         presets,
+        circadian,
     }
 }
 
@@ -256,11 +265,17 @@ pub struct LightChange {
     /// Kelvin. Setting it switches the bulb to white; setting hue or
     /// saturation without it switches to color (`color_temp: 0` is sent).
     pub color_temp: Option<u16>,
+    /// Turn the bulb's automatic (circadian) mode on or off. When set, the
+    /// other fields are ignored.
+    pub circadian: Option<bool>,
 }
 
 impl LightChange {
     /// For the log, e.g. "brightness 50 %, white 2700 K".
     pub fn describe(&self) -> String {
+        if let Some(on) = self.circadian {
+            return format!("auto (circadian) {}", if on { "on" } else { "off" });
+        }
         let mut parts = Vec::new();
         if let Some(b) = self.brightness {
             parts.push(format!("brightness {b} %"));
@@ -282,6 +297,27 @@ pub async fn set_light(ip: &str, kind: Kind, light: &Light, change: &LightChange
     let mut msg = Map::new();
     msg.insert("on_off".into(), json!(1));
     msg.insert("transition_period".into(), json!(300));
+    if let Some(auto) = change.circadian {
+        // Tested on a KL125 (fw 1.1.1): `mode: "circadian"` is accepted and
+        // the bulb picks its own temperature and brightness. Any change
+        // without `mode` drops it back to "normal" by itself.
+        if kind != Kind::Bulb || !light.temp {
+            return Err("This light has no automatic mode".into());
+        }
+        if auto {
+            msg.insert("mode".into(), json!("circadian"));
+        } else {
+            // Off: stay as it looks now instead of jumping somewhere else.
+            msg.insert("mode".into(), json!("normal"));
+            msg.insert("brightness".into(), json!(light.shade.brightness.clamp(1, 100)));
+            if light.shade.color_temp > 0 {
+                msg.insert("color_temp".into(), json!(light.shade.color_temp));
+            }
+        }
+        let (module, method) = ("smartlife.iot.smartbulb.lightingservice", "transition_light_state");
+        let reply = request(ip, &json!({ module: { method: Value::Object(msg) } }), wait).await?;
+        return result(&reply, module, method).map(|_| ());
+    }
     if let Some(b) = change.brightness {
         if !light.dimmable {
             return Err("This light can't be dimmed".into());
@@ -352,5 +388,23 @@ mod tests {
 
         let refused = json!({"system": {"get_sysinfo": {"err_code": -1, "err_msg": "module not support"}}});
         assert!(parse_info(&refused).unwrap_err().contains("module not support"));
+    }
+
+    #[test]
+    fn reads_circadian_mode() {
+        // As a KL125 (fw 1.1.1) answered after `mode: "circadian"`.
+        let on = json!({"system": {"get_sysinfo": {"deviceId": "A", "model": "KL125(US)", "light_state":
+            {"on_off": 1, "mode": "circadian", "hue": 0, "saturation": 0, "color_temp": 2700, "brightness": 5}}}});
+        let l = parse_info(&on).unwrap().light.unwrap();
+        assert!(l.circadian);
+        assert_eq!((l.shade.color_temp, l.shade.brightness), (2700, 5));
+
+        let normal = json!({"system": {"get_sysinfo": {"deviceId": "A", "light_state":
+            {"on_off": 1, "mode": "normal", "color_temp": 4000, "brightness": 69}}}});
+        assert!(!parse_info(&normal).unwrap().light.unwrap().circadian);
+
+        let off = json!({"system": {"get_sysinfo": {"deviceId": "A", "light_state":
+            {"on_off": 0, "dft_on_state": {"mode": "circadian", "brightness": 5}}}}});
+        assert!(parse_info(&off).unwrap().light.unwrap().circadian);
     }
 }

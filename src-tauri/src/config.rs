@@ -112,14 +112,43 @@ impl Default for Settings {
     }
 }
 
+/// A named set of devices controlled together (one tile on Home, one light
+/// panel for all of them). Members are device IDs; a device can be in
+/// several groups.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Group {
+    /// Made by the app ("g" + 8 hex digits), never shown.
+    pub id: String,
+    pub name: String,
+    pub members: Vec<String>,
+}
+
+// `#[serde(default)]` on the struct: configs from before groups existed have
+// no `groups` field and still load, with no groups.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
     pub devices: Vec<Device>,
+    pub groups: Vec<Group>,
     pub settings: Settings,
 }
 
 impl Config {
+    /// Keeps groups pointing at real devices: drops members that aren't in
+    /// the device list (removed devices), duplicates, and groups left with
+    /// no members. Returns how many groups were dropped.
+    pub fn tidy_groups(&mut self) -> usize {
+        let ids: std::collections::HashSet<&str> = self.devices.iter().map(|d| d.id.as_str()).collect();
+        for g in &mut self.groups {
+            let mut seen = std::collections::HashSet::new();
+            g.members.retain(|m| ids.contains(m.as_str()) && seen.insert(m.clone()));
+        }
+        let before = self.groups.len();
+        self.groups.retain(|g| !g.members.is_empty());
+        before - self.groups.len()
+    }
+
     pub fn path(dir: &Path) -> PathBuf {
         dir.join("config.json")
     }

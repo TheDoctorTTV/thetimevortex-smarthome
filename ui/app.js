@@ -24,6 +24,9 @@ const POWER_SVG =
 // US outlet face (two slots + ground), shown in the round badge on each plug tile.
 const OUTLET_SVG =
   '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 7v4.5M15.5 7v4.5"/><path d="M10.5 16.5a1.5 1.5 0 0 1 3 0V18h-3z" class="fill"/></svg>';
+// Two overlapping squares, for group tiles.
+const GROUP_SVG =
+  '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="8.5" width="11" height="11" rx="3"/><path d="M9.5 5.5a2.5 2.5 0 0 1 2.5-2h6a2.5 2.5 0 0 1 2.5 2.5v6a2.5 2.5 0 0 1-2 2.45"/></svg>';
 // Light bulb, for devices that report themselves as a bulb or light strip.
 const BULB_SVG =
   '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18h6M10 21h4"/><path d="M12 3a6 6 0 0 0-3.6 10.8c.7.6 1.1 1.3 1.1 2.2h5c0-.9.4-1.6 1.1-2.2A6 6 0 0 0 12 3z"/></svg>';
@@ -462,6 +465,53 @@ function setEditMode(on) {
   renderHome();
 }
 
+/* A group's tile, before the device tiles. Its state is worked out from
+   its members (a group has no status of its own): on when any member is,
+   tinted like the first member that's lit, "2 of 3 on". ⏻ turns them all
+   off if any is on, else all on. Tapping it opens the light panel for the
+   whole group; in edit mode it opens the group editor. */
+function groupTile(g) {
+  const ids = g.members.filter((id) => cfg.devices.some((d) => d.id === id));
+  const sts = ids.map((id) => status[id]).filter(Boolean);
+  const onCount = sts.filter((st) => st.on === true).length;
+  const on = onCount > 0;
+  const isBusy = ids.some((id) => busy.has(id));
+  const lit = sts.find((st) => st.on === true && st.light);
+  const hasLight = sts.some((st) => st.light);
+  let state;
+  if (!sts.length) state = isBusy ? "Checking…" : "Unknown";
+  else if (sts.every((st) => !st.online)) state = "Offline";
+  else state = on ? `<b>${onCount === ids.length ? "All on" : `${onCount} of ${ids.length} on`}</b>` : "All off";
+  const litLights = sts.filter((st) => st.on === true && st.light);
+  if (litLights.length && litLights.every((st) => st.light.circadian)) state += " · Auto";
+  if (lit?.light.dimmable) state += ` · ${lit.light.shade.brightness} %`;
+  const corner = editMode ? "" :
+    `<button class="power ${on ? "on" : ""}" data-group-power="${esc(g.id)}" ${isBusy ? "disabled" : ""}
+       title="${on ? "Turn all off" : "Turn all on"}">${isBusy ? '<span class="spin"></span>' : POWER_SVG}</button>`;
+  const below = editMode ? `<div class="meta">Tap to edit</div>`
+    : `<div class="meta">Group · ${ids.length} device${ids.length === 1 ? "" : "s"}</div>`;
+  return `
+    <div class="plug group ${on && !editMode ? "on" : ""} ${hasLight && !editMode ? "has-light" : ""}" data-group="${esc(g.id)}">
+      <div class="plug-top">
+        <div class="plug-icon ${lit ? "lit" : ""}" ${lit ? `style="--lamp: ${shadeCss(lit.light.shade)}"` : ""}>${GROUP_SVG}</div>
+        ${corner}
+      </div>
+      <div class="txt">
+        <div class="name" title="${esc(g.name)}">${esc(g.name)}</div>
+        <div class="state">${state}</div>
+        ${below}
+      </div>
+    </div>`;
+}
+
+// ⏻ on a group tile: all off if any member is on, else all on.
+async function setGroupPower(gid) {
+  const g = groupById(gid);
+  if (!g) return;
+  const anyOn = g.members.some((id) => status[id]?.on === true);
+  await Promise.all(g.members.filter((id) => cfg.devices.some((d) => d.id === id)).map((id) => setPower(id, !anyOn)));
+}
+
 function renderHome() {
   const devs = cfg.devices;
   $("#home-empty").hidden = devs.length > 0;
@@ -472,7 +522,7 @@ function renderHome() {
   $("#plug-grid").classList.toggle("editing", editMode);
   const details = cfg.settings.show_details;
 
-  $("#plug-grid").innerHTML = devs.map((d, i) => {
+  $("#plug-grid").innerHTML = (cfg.groups || []).map(groupTile).join("") + devs.map((d, i) => {
     const st = status[d.id];
     const isBusy = busy.has(d.id);
     const on = st?.on === true;
@@ -482,6 +532,7 @@ function renderHome() {
     else if (offline) state = "Offline";
     else state = on ? "<b>On</b>" : "Off";
     const L = st?.online ? st.light : null;
+    if (on && L?.circadian) state += " · Auto";
     if (on && L?.dimmable) state += ` · ${L.shade.brightness} %`;
     if (st?.online && st.power != null) state += ` · ${st.power.toFixed(1)} W`;
     // Tuya shows its protocol version, Kasa the model the device reports.
@@ -545,7 +596,7 @@ async function refreshOne(id) {
   catch (e) { status[id] = { id, online: false, error: errText(e) }; }
   finally { busy.delete(id); }
   renderHome();
-  if (id === lightId) renderLightPanel();
+  if (panelIds().includes(id)) renderLightPanel();
 }
 
 async function refreshAll() {
@@ -634,6 +685,53 @@ async function setAll(on) {
    (Kasa bulbs so far). Tapping a light's tile opens the panel. */
 
 let lightId = null;         // device shown in the light panel, or null
+let lightGroup = null;      // group shown in the light panel instead, or null
+
+const groupById = (gid) => (cfg.groups || []).find((g) => g.id === gid);
+const panelOpen = () => !!(lightId || lightGroup);
+
+// Saved devices the light panel controls: its light, or the group's members.
+function panelIds() {
+  const ids = lightGroup ? groupById(lightGroup)?.members || [] : lightId ? [lightId] : [];
+  return ids.filter((id) => cfg.devices.some((d) => d.id === id));
+}
+// Of those, the ones that are lights (power goes to all, light changes to these).
+const panelLightIds = () => panelIds().filter((id) => status[id]?.light);
+
+/* What the panel shows, merged over its lights. For one light that's just
+   the light. For a group:
+   - the setting shown is the first member that's on (else the first one),
+   - a control is only shown if every light has it (dimmable, color, temp),
+   - the temperature range is the part all of them support,
+   - favourites are per bulb, so a group has none,
+   - it's on when any member is on, and busy while any member is.
+   null when there's no light to control (closes the panel). */
+function panelState() {
+  const ids = panelIds();
+  const lights = panelLightIds().map((id) => ({ id, st: status[id] }));
+  if (!lights.length) return null;
+  const lead = lights.find((x) => x.st.on === true) || lights[0];
+  const Ls = lights.map((x) => x.st.light);
+  const L = {
+    ...lead.st.light,
+    dimmable: Ls.every((l) => l.dimmable),
+    color: Ls.every((l) => l.color),
+    temp: Ls.every((l) => l.temp),
+    temp_min: Math.max(...Ls.map((l) => l.temp_min)),
+    temp_max: Math.min(...Ls.map((l) => l.temp_max)),
+    presets: lightGroup ? [] : lead.st.light.presets,
+    // Auto counts as on only when every light is in it.
+    circadian: Ls.every((l) => l.circadian),
+  };
+  // The bulb's automatic mode: tested on KL125 bulbs, needs adjustable white.
+  const autoOk = lights.every((x) => x.st.kind === "bulb" && x.st.light.temp);
+  const g = lightGroup && groupById(lightGroup);
+  const name = g ? g.name : label(cfg.devices.find((d) => d.id === lightId));
+  return { L, name, autoOk, on: ids.some((id) => status[id]?.on === true), busy: ids.some((id) => busy.has(id)) };
+}
+
+// Sends a light change to everything in the panel, all at once.
+const panelSetLight = (change) => Promise.all(panelLightIds().map((id) => setLight(id, change)));
 
 // Approximate RGB of a white light at this color temperature (kelvin).
 // Tanner Helland's curve fit; good enough for a swatch.
@@ -653,36 +751,62 @@ const shadeCss = (sh) => sh.color_temp > 0 ? kelvinRgb(sh.color_temp) : `hsl(${s
 function openLight(id) {
   if (!status[id]?.light) return;
   lightId = id;
+  lightGroup = null;
+  showLightPanel(`.plug[data-tile="${CSS.escape(id)}"]`);
+}
+
+// Opens the panel for a whole group. Only if at least one member is a
+// light that has answered; a group of plugs has only its ⏻.
+function openGroupLight(gid) {
+  lightGroup = gid;
+  lightId = null;
+  if (!panelState()) { lightGroup = null; return; }
+  showLightPanel(`.plug[data-group="${CSS.escape(gid)}"]`);
+}
+
+function showLightPanel(fromSel) {
   delete $("#lp-modes").dataset.mode; // start on the tab the bulb is in
   $("#light-modal").hidden = false;
   renderLightPanel(); // fill it first, so the morph knows the card's final size
-  morphOpen($("#light-modal"), `.plug[data-tile="${CSS.escape(id)}"]`);
+  morphOpen($("#light-modal"), fromSel);
 }
 
 function closeLight() {
   lightId = null;
+  lightGroup = null;
   morphClose($("#light-modal")); // shrinks back into the tile, then hides
 }
 
 function renderLightPanel() {
-  if (!lightId) return;
-  const d = cfg.devices.find((x) => x.id === lightId);
-  const st = status[lightId];
-  const L = st?.light;
-  if (!d || !L) { closeLight(); return; }
+  if (!panelOpen()) return;
+  const p = panelState();
+  if (!p) { closeLight(); return; }
+  const L = p.L;
   const sh = L.shade;
   const white = sh.color_temp > 0;
-  const on = st.on === true;
-  $("#lp-name").textContent = label(d);
+  const on = p.on;
+  $("#lp-name").textContent = p.name;
   $("#lp-dot").style.background = on ? shadeCss(sh) : "transparent";
   const pw = $("#lp-power");
   pw.classList.toggle("on", on);
-  pw.innerHTML = busy.has(lightId) ? '<span class="spin"></span>' : POWER_SVG;
-  pw.disabled = busy.has(lightId);
+  pw.innerHTML = p.busy ? '<span class="spin"></span>' : POWER_SVG;
+  pw.disabled = p.busy;
+
+  // Auto (circadian). While a change is going out, the switch keeps the
+  // position it was flipped to rather than the old status.
+  $("#lp-auto-row").hidden = !p.autoOk;
+  const auto = $("#lp-auto");
+  if (!p.busy) auto.checked = L.circadian;
+  $("#lp-auto-row").classList.toggle("on", auto.checked);
+  $("#lp-auto-sub").textContent = L.circadian && on
+    ? `Now ${white ? `${sh.color_temp} K` : "color"} · ${sh.brightness} %. Any change below ends it.`
+    : "Follows the time of day";
 
   $("#lp-bright-row").hidden = !L.dimmable;
-  $("#lp-bright").value = sh.brightness;
-  $("#lp-bright-val").textContent = `${sh.brightness} %`;
+  if (!pickerDragging && !live.busy) { // the picker moves it while dragging
+    $("#lp-bright").value = sh.brightness;
+    $("#lp-bright-val").textContent = `${sh.brightness} %`;
+  }
 
   // White / Color tabs only when the light can do both.
   $("#lp-modes").hidden = !(L.temp && L.color);
@@ -698,11 +822,16 @@ function renderLightPanel() {
   $("#lp-temp-val").textContent = white ? `${sh.color_temp} K` : "—";
   temp.style.setProperty("--warm", kelvinRgb(L.temp_min));
   temp.style.setProperty("--cool", kelvinRgb(L.temp_max));
-  $("#lp-hue").value = sh.hue;
-  $("#lp-sat").value = sh.saturation;
-  $("#lp-hue-val").textContent = white ? "—" : `${sh.hue}°`;
-  $("#lp-sat-val").textContent = white ? "—" : `${sh.saturation} %`;
-  $("#lp-sat").style.setProperty("--hue", sh.hue);
+  // The picker shows the bulb's state, except while it's being dragged or
+  // its changes are still going out: then it shows what the finger says,
+  // and a reply for an older position mustn't pull the thumb back.
+  pickDimmable = L.dimmable;
+  if (!pickerDragging && !live.busy) {
+    pick.h = sh.hue;
+    pick.s = sh.saturation;
+    pick.b = sh.brightness;
+    renderPicker();
+  }
 
   $("#lp-presets-row").hidden = !L.presets.length;
   $("#lp-presets").innerHTML = L.presets.map((p, i) =>
@@ -727,41 +856,201 @@ async function setLight(id, change) {
   }
 }
 
+/* ---------------------------------------------------- color picker
+   A square and a strip, like a paint program's picker:
+
+     square: left → right = saturation 0 → 100 %  (white/grey → full color)
+             top → bottom = brightness 100 → 1 %  (a bulb can't show black:
+                                                   0 would be off, so 1 %)
+     strip:  top → bottom = hue 360° → 0°         (red, magenta, blue, cyan,
+                                                   green, yellow, red)
+
+   Both are drawn with CSS gradients (see .pk-square / .pk-hue); only the
+   square's --hue changes. Dragging updates the thumbs every frame, and the
+   bulb follows live, but setLightLive() never has more than one request
+   out: while one is on its way, only the newest position is kept and sent
+   next, at most every LIVE_GAP_MS. A slow bulb therefore gets fewer,
+   newer requests instead of a growing queue. */
+
+const pick = { h: 0, s: 100, b: 100 }; // what the picker shows
+let pickDimmable = true;               // false: the square's up-down does nothing
+let pickerDragging = false;
+const LIVE_GAP_MS = 120;
+const live = { busy: false, next: null };
+const clamp01 = (v) => Math.max(0, Math.min(1, v));
+
+// HSV (h 0–360, s and v 0–1) as a CSS color, for the thumb's fill.
+function hsvCss(h, s, v) {
+  const l = v * (1 - s / 2);
+  const sl = l === 0 || l === 1 ? 0 : (v - l) / Math.min(l, 1 - l);
+  return `hsl(${h} ${Math.round(sl * 100)}% ${Math.round(l * 100)}%)`;
+}
+
+function renderPicker() {
+  const sq = $("#pk-square");
+  sq.style.setProperty("--hue", pick.h);
+  sq.classList.toggle("no-dim", !pickDimmable);
+  const v = pickDimmable ? pick.b / 100 : 1;
+  const t = $("#pk-sv-thumb");
+  t.style.left = `${pick.s}%`;
+  t.style.top = `${(1 - v) * 100}%`;
+  t.style.background = hsvCss(pick.h, pick.s / 100, v);
+  const ht = $("#pk-hue-thumb");
+  ht.style.top = `${(1 - pick.h / 360) * 100}%`;
+  ht.style.background = `hsl(${pick.h} 100% 50%)`;
+  sq.setAttribute("aria-valuetext", `Saturation ${pick.s} %, brightness ${pick.b} %`);
+  $("#pk-hue").setAttribute("aria-valuenow", pick.h);
+  $("#lp-color-val").textContent = `${pick.h}° · ${pick.s} %`;
+}
+
+// The change for the bulb from the picker's current position.
+const pickChange = () => ({
+  hue: pick.h, saturation: pick.s, ...(pickDimmable ? { brightness: pick.b } : {}),
+});
+
+// Sends a change while the picker moves (see the comment above). No
+// spinner: the thumb already shows where it's going.
+// ids: one light, or a group's lights (sent to all at once, and the next
+// change waits for every one of them).
+async function setLightLive(ids, change) {
+  if (live.busy) { live.next = { ids, change }; return; }
+  live.busy = true;
+  const started = Date.now();
+  await Promise.all(ids.map(async (id) => {
+    try {
+      const st = await invoke("set_light", { id, change });
+      status[id] = st;
+      if (!st.online) toast(`${label(cfg.devices.find((d) => d.id === id) || { id })}: ${st.error}`, true);
+    } catch (e) {
+      toast(errText(e), true);
+    }
+  }));
+  const wait = LIVE_GAP_MS - (Date.now() - started);
+  if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+  live.busy = false;
+  if (live.next) {
+    const n = live.next;
+    live.next = null;
+    return setLightLive(n.ids, n.change);
+  }
+  renderHome();
+  renderLightPanel();
+}
+
+function pickerMoved() {
+  renderPicker();
+  if (pickDimmable) {
+    $("#lp-bright").value = pick.b;
+    $("#lp-bright-val").textContent = `${pick.b} %`;
+  }
+  if (panelOpen()) setLightLive(panelLightIds(), pickChange());
+}
+
+// Pointer dragging on el: onMove gets the position as 0–1 fractions.
+// Pointer capture keeps the drag going when the finger leaves the box;
+// touch-action: none (CSS) stops Android scrolling the sheet instead.
+function dragArea(el, onMove) {
+  el.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    el.focus({ preventScroll: true });
+    el.setPointerCapture(e.pointerId);
+    pickerDragging = true;
+    el.classList.add("dragging");
+    const move = (ev) => {
+      const r = el.getBoundingClientRect();
+      onMove(clamp01((ev.clientX - r.left) / r.width), clamp01((ev.clientY - r.top) / r.height));
+    };
+    const up = () => {
+      el.removeEventListener("pointermove", move);
+      el.removeEventListener("pointerup", up);
+      el.removeEventListener("pointercancel", up);
+      el.classList.remove("dragging");
+      pickerDragging = false;
+    };
+    move(e);
+    el.addEventListener("pointermove", move);
+    el.addEventListener("pointerup", up);
+    el.addEventListener("pointercancel", up);
+  });
+}
+
+function wirePicker() {
+  dragArea($("#pk-square"), (x, y) => {
+    const s = Math.round(x * 100);
+    const b = pickDimmable ? Math.max(1, Math.round((1 - y) * 100)) : pick.b;
+    if (s === pick.s && b === pick.b) return;
+    pick.s = s;
+    pick.b = b;
+    pickerMoved();
+  });
+  dragArea($("#pk-hue"), (_x, y) => {
+    const h = Math.round((1 - y) * 360);
+    if (h === pick.h) return;
+    pick.h = h;
+    pickerMoved();
+  });
+  // Keys: ←/→ saturation and ↑/↓ brightness on the square, ↑/↓ hue on the
+  // strip; Shift moves 10 instead of 2.
+  $("#pk-square").addEventListener("keydown", (e) => {
+    const step = e.shiftKey ? 10 : 2;
+    const k = e.key;
+    if (k === "ArrowLeft" || k === "ArrowRight") pick.s = Math.max(0, Math.min(100, pick.s + (k === "ArrowRight" ? step : -step)));
+    else if ((k === "ArrowUp" || k === "ArrowDown") && pickDimmable) pick.b = Math.max(1, Math.min(100, pick.b + (k === "ArrowUp" ? step : -step)));
+    else return;
+    e.preventDefault();
+    pickerMoved();
+  });
+  $("#pk-hue").addEventListener("keydown", (e) => {
+    if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+    e.preventDefault();
+    const step = e.shiftKey ? 10 : 2;
+    pick.h = (pick.h + (e.key === "ArrowUp" ? step : -step) + 360) % 360;
+    pickerMoved();
+  });
+}
+
 function wireLightPanel() {
   $("#lp-close").onclick = closeLight;
   $("#light-modal").addEventListener("click", (e) => { if (e.target.id === "light-modal") closeLight(); });
   $("#lp-power").onclick = async () => {
-    if (!lightId) return;
-    await setPower(lightId, !(status[lightId]?.on === true));
+    const p = panelOpen() && panelState();
+    if (!p) return;
+    // A group goes all off if anything in it is on, else all on.
+    await Promise.all(panelIds().map((id) => setPower(id, !p.on)));
     renderLightPanel();
   };
   // Labels follow the slider while dragging; the bulb gets one request when it's let go.
   $("#lp-bright").oninput = (e) => ($("#lp-bright-val").textContent = `${e.target.value} %`);
   $("#lp-temp").oninput = (e) => ($("#lp-temp-val").textContent = `${e.target.value} K`);
-  $("#lp-hue").oninput = (e) => {
-    $("#lp-hue-val").textContent = `${e.target.value}°`;
-    $("#lp-sat").style.setProperty("--hue", e.target.value);
+  $("#lp-bright").addEventListener("input", (e) => {
+    // The square's up-down is brightness too: move its thumb along.
+    pick.b = Number(e.target.value);
+    renderPicker();
+  });
+  // Auto on/off. Off keeps the light as it looks now (see kasa::set_light).
+  $("#lp-auto").onchange = (e) => {
+    $("#lp-auto-row").classList.toggle("on", e.target.checked);
+    panelSetLight({ circadian: e.target.checked });
   };
-  $("#lp-sat").oninput = (e) => ($("#lp-sat-val").textContent = `${e.target.value} %`);
-  $("#lp-bright").onchange = (e) => setLight(lightId, { brightness: Number(e.target.value) });
-  $("#lp-temp").onchange = (e) => setLight(lightId, { color_temp: Number(e.target.value) });
-  $("#lp-hue").onchange = (e) => setLight(lightId, { hue: Number(e.target.value), saturation: Number($("#lp-sat").value) || 100 });
-  $("#lp-sat").onchange = (e) => setLight(lightId, { hue: Number($("#lp-hue").value), saturation: Number(e.target.value) });
+  $("#lp-bright").onchange = (e) => panelSetLight({ brightness: Number(e.target.value) });
+  $("#lp-temp").onchange = (e) => panelSetLight({ color_temp: Number(e.target.value) });
+  wirePicker();
   $("#lp-modes").addEventListener("click", (e) => {
     const b = e.target.closest("[data-mode]");
-    if (!b || !lightId) return;
+    if (!b || !panelOpen()) return;
     $("#lp-modes").dataset.mode = b.dataset.mode;
     renderLightPanel();
     // Switching tabs also switches the bulb, using the slider's current value.
-    if (b.dataset.mode === "white") setLight(lightId, { color_temp: Number($("#lp-temp").value) });
-    else setLight(lightId, { hue: Number($("#lp-hue").value), saturation: Number($("#lp-sat").value) || 100 });
+    if (b.dataset.mode === "white") panelSetLight({ color_temp: Number($("#lp-temp").value) });
+    else panelSetLight({ hue: pick.h, saturation: pick.s || 100 });
   });
   $("#lp-presets").addEventListener("click", (e) => {
     const b = e.target.closest("[data-preset]");
-    const p = b && status[lightId]?.light?.presets[Number(b.dataset.preset)];
+    const p = b && panelOpen() && panelState()?.L.presets[Number(b.dataset.preset)];
     if (!p) return;
     $("#lp-modes").dataset.mode = p.color_temp > 0 ? "white" : "color";
-    setLight(lightId, p.color_temp > 0
+    panelSetLight(p.color_temp > 0
       ? { brightness: p.brightness, color_temp: p.color_temp }
       : { brightness: p.brightness, hue: p.hue, saturation: p.saturation });
   });
@@ -858,6 +1147,64 @@ async function removeEditing() {
   delete status[d.id];
   closeEditor();
   if (!cfg.devices.length) setEditMode(false);
+  renderAll();
+}
+
+/* ---------------------------------------------------- group editor
+   New group from the ＋ sheet, or tap a group tile in edit mode. A name
+   and a checklist of the saved devices (lights first, since that's what
+   groups are mostly for). The backend makes the ID and checks the rest. */
+
+let editingGroup = null; // ID of the group in the editor; "" = new
+
+function openGroupEditor(gid) {
+  closeAddSheet();
+  editingGroup = gid || "";
+  const g = groupById(gid) || { name: "", members: [] };
+  const f = $("#group-form");
+  f.name.value = g.name;
+  const isLight = (d) => !!status[d.id]?.light || ["bulb", "strip"].includes(status[d.id]?.kind);
+  const devs = [...cfg.devices].sort((a, b) => isLight(b) - isLight(a));
+  $("#group-members").innerHTML = devs.map((d) => `
+    <label class="check member">
+      <input type="checkbox" value="${esc(d.id)}" ${g.members.includes(d.id) ? "checked" : ""}><span></span>
+      <div class="m-name">${esc(label(d))}</div><small>${isLight(d) ? "Light" : "Device"}</small>
+    </label>`).join("");
+  $("#group-title").textContent = gid ? "Edit group" : "New group";
+  $("#gr-remove").hidden = !gid;
+  $("#group-modal").hidden = false;
+  f.name.focus();
+}
+
+function closeGroupEditor() {
+  editingGroup = null;
+  $("#group-modal").hidden = true;
+}
+
+async function saveGroupEditor(ev) {
+  ev.preventDefault();
+  const f = $("#group-form");
+  const group = {
+    id: editingGroup || "",
+    name: f.name.value,
+    members: $$("#group-members input:checked").map((c) => c.value),
+  };
+  try {
+    cfg = await invoke("save_group", { group });
+    closeGroupEditor();
+    renderAll();
+    toast("Group saved");
+  } catch (e) {
+    toast(errText(e), true);
+  }
+}
+
+async function removeGroupEditing() {
+  const g = groupById(editingGroup);
+  if (!g) return;
+  if (!(await confirmBox("Remove group?", `"${g.name}" will be removed. Its devices stay.`, "Remove"))) return;
+  cfg = await invoke("remove_group", { id: g.id });
+  closeGroupEditor();
   renderAll();
 }
 
@@ -1145,15 +1492,18 @@ async function importCode(code) {
   let p;
   try { p = await invoke("preview_share", { code }); }
   catch (e) { toast(errText(e), true); return; }
-  if (!p.added && !p.updated) { toast("Already up to date: every device in the code is here"); return; }
-  const parts = [p.added && `add ${p.added} new device${p.added === 1 ? "" : "s"}`, p.updated && `update ${p.updated}`].filter(Boolean);
+  const groups = (p.groups_added || 0) + (p.groups_updated || 0);
+  if (!p.added && !p.updated && !groups) { toast("Already up to date: every device in the code is here"); return; }
+  const parts = [p.added && `add ${p.added} new device${p.added === 1 ? "" : "s"}`, p.updated && `update ${p.updated}`,
+    groups && `bring over ${groups} group${groups === 1 ? "" : "s"}`].filter(Boolean);
   if (!(await confirmBox("Import devices?", `This will ${parts.join(" and ")}. No devices are removed.`, "Import"))) return;
   try {
     const r = await invoke("import_share", { code });
     cfg = r.config;
     $("#share-input").value = "";
     renderAll();
-    toast(`Imported: ${r.result.added} new, ${r.result.updated} updated`);
+    const gr = (r.result.groups_added || 0) + (r.result.groups_updated || 0);
+    toast(`Imported: ${r.result.added} new, ${r.result.updated} updated${gr ? `, ${gr} group${gr === 1 ? "" : "s"}` : ""}`);
     refreshAll();
   } catch (e) {
     toast(errText(e), true);
@@ -1774,10 +2124,19 @@ function wire() {
         renderAll();
         return;
       }
+      const gt = e.target.closest("[data-group]");
+      if (gt) return openGroupEditor(gt.dataset.group);
       const tile = e.target.closest("[data-tile]");
       if (tile) openEditor(tile.dataset.tile);
       return;
     }
+    const gp = e.target.closest("[data-group-power]");
+    if (gp) {
+      if (!gp.disabled) setGroupPower(gp.dataset.groupPower);
+      return;
+    }
+    const gt = e.target.closest("[data-group]");
+    if (gt) return openGroupLight(gt.dataset.group);
     const b = e.target.closest(".power");
     if (b) {
       if (!b.disabled) setPower(b.dataset.id, !(status[b.dataset.id]?.on === true));
@@ -1804,6 +2163,10 @@ function wire() {
   $("#editor").protocol.onchange = showProtocolFields;
   $("#btn-kasa-lookup").onclick = kasaLookup;
   $("#ed-remove").onclick = removeEditing;
+  $("#btn-new-group").onclick = () => openGroupEditor("");
+  $("#gr-cancel").onclick = closeGroupEditor;
+  $("#gr-remove").onclick = removeGroupEditing;
+  $("#group-form").addEventListener("submit", saveGroupEditor);
   $("#editor").addEventListener("submit", saveEditor);
   $("#key-eye").onclick = () => {
     const k = $("#editor").key;
@@ -1935,6 +2298,10 @@ function demoInvoke(cmd, args = {}) {
         { id: "eb9f8e7d6c5b4a3f2e1d0c", name: "Space Heater", protocol: "tuya", key: "abcdefghijklmnop", ip: "10.0.0.59", version: "3.4", switch_dp: "" },
         { id: "ebffeeddccbbaa99887766", name: "Fish Tank", protocol: "", key: "", ip: "", version: "auto", switch_dp: "" },
         { id: "8012A1B2C3D4E5F60718293A4B5C6D7E8F901A2B", name: "Desk Light", protocol: "kasa", key: "", ip: "10.0.0.71", version: "auto", switch_dp: "" },
+        { id: "8012B3C4D5E6F708192A3B4C5D6E7F8091A2B3C4", name: "Bed Light", protocol: "kasa", key: "", ip: "10.0.0.72", version: "auto", switch_dp: "" },
+      ],
+      groups: [
+        { id: "g1a2b3c4d", name: "Bedroom", members: ["8012A1B2C3D4E5F60718293A4B5C6D7E8F901A2B", "8012B3C4D5E6F708192A3B4C5D6E7F8091A2B3C4"] },
       ],
       settings: { theme: "amethyst", refresh_interval: 30, refresh_on_launch: true, confirm_all_off: true, show_details: true, check_updates_on_launch: false, update_prerelease: false, auto_scan: false, auto_scan_interval: 60, scan_on_failure: true, cloud_region: "us", cloud_access_id: "" },
     },
@@ -1955,7 +2322,8 @@ function demoInvoke(cmd, args = {}) {
       return { id, online: true, on: !!D.on[id], model: "KL125(US)", kind: "bulb",
         light: { shade: { ...D.shade[id] }, dimmable: true, color: true, temp: true, temp_min: 2500, temp_max: 6500,
           presets: [{ hue: 0, saturation: 0, color_temp: 2700, brightness: 50 }, { hue: 0, saturation: 100, color_temp: 0, brightness: 100 },
-            { hue: 120, saturation: 100, color_temp: 0, brightness: 100 }, { hue: 240, saturation: 100, color_temp: 0, brightness: 100 }] } };
+            { hue: 120, saturation: 100, color_temp: 0, brightness: 100 }, { hue: 240, saturation: 100, color_temp: 0, brightness: 100 }],
+          circadian: !!D.auto?.[id] } };
     }
     if (d && !d.protocol) return { id, online: false, error: "Choose this device's protocol: ✎ on Home, then tap the device." };
     if (!d || !d.ip || !d.key) return { id, online: false, error: "No IP address yet. Use ＋ → Scan network on Home." };
@@ -1972,6 +2340,14 @@ function demoInvoke(cmd, args = {}) {
       st(args.id); // makes sure the demo shade exists
       const sh = D.shade[args.id], c = args.change;
       D.on[args.id] = true;
+      D.auto ??= {};
+      if (c.circadian != null) {
+        // Like the bulb: Auto picks its own setting (warm and dim here).
+        D.auto[args.id] = c.circadian;
+        if (c.circadian) Object.assign(sh, { color_temp: 2700, brightness: 5, hue: 0, saturation: 0 });
+        return wait(300).then(() => st(args.id));
+      }
+      D.auto[args.id] = false; // any other change ends Auto, as on the bulb
       if (c.brightness != null) sh.brightness = c.brightness;
       if (c.color_temp != null) sh.color_temp = c.color_temp;
       else if (c.hue != null || c.saturation != null) { sh.color_temp = 0; sh.hue = c.hue ?? sh.hue; sh.saturation = c.saturation ?? sh.saturation; }
@@ -1994,7 +2370,22 @@ function demoInvoke(cmd, args = {}) {
       if (i >= 0) D.cfg.devices[i] = args.device; else D.cfg.devices.push(args.device);
       return Promise.resolve(clone(D.cfg));
     }
-    case "remove_device": D.cfg.devices = D.cfg.devices.filter((x) => x.id !== args.id); return Promise.resolve(clone(D.cfg));
+    case "remove_device":
+      D.cfg.devices = D.cfg.devices.filter((x) => x.id !== args.id);
+      D.cfg.groups.forEach((g) => (g.members = g.members.filter((m) => m !== args.id)));
+      D.cfg.groups = D.cfg.groups.filter((g) => g.members.length);
+      return Promise.resolve(clone(D.cfg));
+    case "save_group": {
+      const g = { ...args.group, name: args.group.name.trim() };
+      if (!g.name) return Promise.reject("Give the group a name");
+      g.members = [...new Set(g.members)].filter((m) => D.cfg.devices.some((d) => d.id === m));
+      if (!g.members.length) return Promise.reject("Pick at least one device for the group");
+      if (!g.id) g.id = "g" + Math.random().toString(16).slice(2, 10);
+      const i = D.cfg.groups.findIndex((x) => x.id === g.id);
+      if (i >= 0) D.cfg.groups[i] = g; else D.cfg.groups.push(g);
+      return Promise.resolve(clone(D.cfg));
+    }
+    case "remove_group": D.cfg.groups = D.cfg.groups.filter((g) => g.id !== args.id); return Promise.resolve(clone(D.cfg));
     case "move_device": {
       const a = D.cfg.devices, i = a.findIndex((x) => x.id === args.id), j = Math.max(0, Math.min(a.length - 1, i + args.delta));
       a.splice(j, 0, a.splice(i, 1)[0]);
@@ -2005,7 +2396,7 @@ function demoInvoke(cmd, args = {}) {
       const kasa = (ip, id, name) => ({ ip, protocol: "kasa", id, name, version: null, model: "KL125(US)", saved: saved(id) });
       return wait(1500).then(() => ({ found: [
         kasa("10.0.0.53", "80124869D129ED47DA648D04985964FB21F9D007", "Cartel Light"),
-        kasa("10.0.0.55", "8012F00FFF6E551BE3A71AC77D11757C21F9CEFD", "Fan Light"),
+        kasa("10.0.0.55", "8012B3C4D5E6F708192A3B4C5D6E7F8091A2B3C4", "Fan Light"),
         { ip: "10.0.0.57", protocol: "tuya", id: "eb1a2b3c4d5e6f7a8b9c0d", name: "Desk Lamp", version: "3.3", model: null, saved: true },
         { ip: "10.0.0.59", protocol: "tuya", id: "eb9f8e7d6c5b4a3f2e1d0c", name: "Space Heater", version: "3.4", model: null, saved: true },
         { ip: "10.0.0.61", protocol: "tuya", id: null, name: null, version: null, model: null, saved: false },

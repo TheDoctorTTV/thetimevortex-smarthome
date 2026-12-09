@@ -9,7 +9,7 @@ mod transfer;
 mod tuya;
 mod updates;
 
-use config::{Config, Device, Settings, PROTOCOLS, PROTOCOL_KASA, PROTOCOL_TUYA};
+use config::{Config, Device, Group, Settings, PROTOCOLS, PROTOCOL_KASA, PROTOCOL_TUYA};
 use serde::Serialize;
 use serde_json::{Map, Value};
 use std::collections::{HashMap, HashSet};
@@ -308,16 +308,69 @@ fn save_device(state: State<'_, AppState>, device: Device, original_id: Option<S
         return Err("Another device already uses that ID".into());
     }
     info!("Saved device {}", if device.name.is_empty() { &device.id } else { &device.name });
-    state.update(|c| match c.devices.iter_mut().find(|d| d.id == original) {
-        Some(d) => *d = device,
-        None => c.devices.push(device),
+    state.update(|c| {
+        // A changed ID is changed in the groups too, so the device stays in them.
+        if device.id != original {
+            for m in c.groups.iter_mut().flat_map(|g| g.members.iter_mut()) {
+                if *m == original {
+                    *m = device.id.clone();
+                }
+            }
+        }
+        match c.devices.iter_mut().find(|d| d.id == original) {
+            Some(d) => *d = device,
+            None => c.devices.push(device),
+        }
     })
 }
 
 #[tauri::command]
 fn remove_device(state: State<'_, AppState>, id: String) -> Result<Config, String> {
     info!("Removed device {id}");
-    state.update(|c| c.devices.retain(|d| d.id != id))
+    state.update(|c| {
+        c.devices.retain(|d| d.id != id);
+        // It leaves its groups; a group with nobody left goes too.
+        let dropped = c.tidy_groups();
+        if dropped > 0 {
+            info!("Removed {dropped} group(s) that had no devices left");
+        }
+    })
+}
+
+/// Create a group (empty `id`) or change one. Members that aren't saved
+/// devices are left out; at least one has to remain.
+#[tauri::command]
+fn save_group(state: State<'_, AppState>, group: Group) -> Result<Config, String> {
+    let mut group = group;
+    group.name = group.name.trim().to_string();
+    if group.name.is_empty() {
+        return Err("Give the group a name".into());
+    }
+    let cfg = state.config();
+    let mut seen = HashSet::new();
+    group.members.retain(|m| cfg.devices.iter().any(|d| &d.id == m) && seen.insert(m.clone()));
+    if group.members.is_empty() {
+        return Err("Pick at least one device for the group".into());
+    }
+    if group.id.is_empty() {
+        group.id = loop {
+            let id = format!("g{:08x}", rand::random::<u32>());
+            if !cfg.groups.iter().any(|g| g.id == id) {
+                break id;
+            }
+        };
+    }
+    info!("Saved group {} ({} device(s))", group.name, group.members.len());
+    state.update(|c| match c.groups.iter_mut().find(|g| g.id == group.id) {
+        Some(g) => *g = group,
+        None => c.groups.push(group),
+    })
+}
+
+#[tauri::command]
+fn remove_group(state: State<'_, AppState>, id: String) -> Result<Config, String> {
+    info!("Removed group {id}");
+    state.update(|c| c.groups.retain(|g| g.id != id))
 }
 
 #[tauri::command]
@@ -717,7 +770,7 @@ fn export_start(state: State<'_, AppState>) -> Result<ExportStart, String> {
 #[tauri::command]
 async fn export_send(state: State<'_, AppState>, code: String) -> Result<String, String> {
     let code = transfer::parse_code(&code)?;
-    let payload = share::encode(&state.config().devices)?;
+    let payload = share::encode(&state.config())?;
     let cancel = state.new_transfer();
     let mut targets: Vec<std::net::Ipv4Addr> = scan::lan_hosts();
     let peers = transfer::tailscale_peers().await;
@@ -798,22 +851,22 @@ fn transfer_cancel(state: State<'_, AppState>) {
 /// The share code (text + QR code) for every saved device.
 #[tauri::command]
 fn share_code(state: State<'_, AppState>) -> Result<ShareCode, String> {
-    let devices = state.config().devices;
-    if devices.is_empty() {
+    let cfg = state.config();
+    if cfg.devices.is_empty() {
         return Err("There are no devices to share yet".into());
     }
-    let code = share::encode(&devices)?;
+    let code = share::encode(&cfg)?;
     let svg = share::qr_svg(&code).unwrap_or_default();
-    info!("Showing a share code for {} device(s)", devices.len());
-    Ok(ShareCode { code, svg, count: devices.len() })
+    info!("Showing a share code for {} device(s)", cfg.devices.len());
+    Ok(ShareCode { code, svg, count: cfg.devices.len() })
 }
 
 /// What importing a share code would do, without saving anything.
 #[tauri::command]
 fn preview_share(state: State<'_, AppState>, code: String) -> Result<share::MergeResult, String> {
     let incoming = share::decode(&code)?;
-    let mut devices = state.config().devices;
-    Ok(share::merge(&mut devices, incoming))
+    let mut cfg = state.config();
+    Ok(share::merge(&mut cfg, incoming))
 }
 
 #[derive(Serialize)]
@@ -827,10 +880,10 @@ struct ShareImport {
 fn import_share(state: State<'_, AppState>, code: String) -> Result<ShareImport, String> {
     let incoming = share::decode(&code)?;
     let mut result = share::MergeResult::default();
-    let config = state.update(|c| result = share::merge(&mut c.devices, incoming))?;
+    let config = state.update(|c| result = share::merge(c, incoming))?;
     info!(
-        "Imported a share code: {} added, {} updated, {} unchanged",
-        result.added, result.updated, result.unchanged
+        "Imported a share code: {} added, {} updated, {} unchanged; groups: {} added, {} updated",
+        result.added, result.updated, result.unchanged, result.groups_added, result.groups_updated
     );
     Ok(ShareImport { config, result })
 }
@@ -885,6 +938,8 @@ pub fn run() {
             save_device,
             remove_device,
             move_device,
+            save_group,
+            remove_group,
             device_status,
             set_power,
             set_light,
