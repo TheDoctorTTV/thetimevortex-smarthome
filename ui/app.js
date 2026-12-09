@@ -1088,6 +1088,71 @@ function renderUpdates(pick) {
   renderInstallButton();
 }
 
+/* ---------------------------------------------------- release notes
+   GitHub release notes are Markdown. This renders the common parts
+   (headings, lists, bold, `code`, code blocks, links, rules). Everything is
+   escaped first, so text in a release can never become HTML; links only
+   open http(s) addresses, in the browser. */
+
+function inlineMd(text) {
+  // Split out `code` first so nothing inside it is touched.
+  return text.split(/(`[^`]+`)/).map((part) => {
+    if (/^`[^`]+`$/.test(part)) return `<code>${esc(part.slice(1, -1))}</code>`;
+    let h = esc(part);
+    h = h.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, t, u) => `<a href="#" data-url="${u}">${t}</a>`);
+    h = h.replace(/(^|[\s(])(https?:\/\/[^\s<)]+)/g, (_, pre, u) => `${pre}<a href="#" data-url="${u}">${u}</a>`);
+    h = h.replace(/\*\*(.+?)\*\*/g, "<b>$1</b>");
+    return h;
+  }).join("");
+}
+
+function renderNotes(md) {
+  const out = [];
+  let para = [], list = null, code = null;
+  const flushPara = () => { if (para.length) out.push(`<p>${inlineMd(para.join(" "))}</p>`); para = []; };
+  const flushList = () => { if (list) out.push(`<ul>${list.map((li) => `<li>${inlineMd(li)}</li>`).join("")}</ul>`); list = null; };
+  for (const line of md.replace(/\r\n?/g, "\n").split("\n")) {
+    if (code) {
+      if (/^\s*```/.test(line)) { out.push(`<pre><code>${esc(code.join("\n"))}</code></pre>`); code = null; }
+      else code.push(line);
+      continue;
+    }
+    let m;
+    if (/^\s*```/.test(line)) { flushPara(); flushList(); code = []; }
+    else if (!line.trim()) { flushPara(); flushList(); }
+    else if ((m = line.match(/^\s*(#{1,6})\s+(.*)$/))) {
+      flushPara(); flushList();
+      const tag = m[1].length <= 2 ? "h4" : "h5";
+      out.push(`<${tag}>${inlineMd(m[2].replace(/\s*#+\s*$/, ""))}</${tag}>`);
+    }
+    else if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(line)) { flushPara(); flushList(); out.push("<hr>"); }
+    else if ((m = line.match(/^\s*[-*+]\s+(.*)$/))) { flushPara(); (list ||= []).push(m[1]); }
+    else if (list && /^\s+\S/.test(line)) list[list.length - 1] += " " + line.trim(); // wrapped list item
+    else { flushList(); para.push(line.trim()); }
+  }
+  if (code) out.push(`<pre><code>${esc(code.join("\n"))}</code></pre>`);
+  flushPara(); flushList();
+  return out.join("");
+}
+
+// Shows the notes of the version picked in the dropdown. Checks for updates
+// first if that hasn't happened yet, so there is something to show.
+async function openReleaseNotes() {
+  if (!updInfo) await withSpinner($("#btn-releases"), () => checkUpdates(true));
+  const r = selectedRelease() || updInfo?.releases[0];
+  if (!r) { toast(updInfo ? "No releases to show notes for" : "Couldn't load the release notes", !updInfo); return; }
+  $("#notes-title").textContent = r.name && r.name !== r.version ? `${r.name}` : `Version ${r.version}`;
+  const date = r.date ? new Date(r.date).toLocaleDateString([], { year: "numeric", month: "long", day: "numeric" }) : "";
+  $("#notes-meta").textContent = [`v${r.version}`, date, r.relation === "same" ? "installed" : ""].filter(Boolean).join(" · ");
+  $("#notes-body").innerHTML = r.body ? renderNotes(r.body) : `<p class="notes-empty">This release has no notes.</p>`;
+  $("#notes-body").scrollTop = 0;
+  $("#notes-github").hidden = !r.url;
+  $("#notes-github").onclick = () => openUrl(r.url);
+  $("#notes-modal").hidden = false;
+}
+
+const closeReleaseNotes = () => { $("#notes-modal").hidden = true; };
+
 function renderInstallButton() {
   if (installing) return; // the button is showing a spinner
   const r = selectedRelease();
@@ -1286,7 +1351,9 @@ function wire() {
 
   // About
   $("#btn-github").onclick = () => openUrl(`https://github.com/${info.repo}`);
-  $("#btn-releases").onclick = () => openUrl(selectedRelease()?.url || updInfo?.releases_url || `https://github.com/${info.repo}/releases`);
+  $("#btn-releases").onclick = openReleaseNotes;
+  $("#notes-close").onclick = closeReleaseNotes;
+  $("#notes-modal").addEventListener("click", (e) => { if (e.target.id === "notes-modal") closeReleaseNotes(); });
   $("#btn-updates").onclick = (e) => withSpinner(e.currentTarget, () => checkUpdates(false));
   $("#btn-install").onclick = installSelected;
   $("#upd-version").onchange = renderInstallButton;
@@ -1385,7 +1452,8 @@ function demoInvoke(cmd, args = {}) {
     case "get_logs": return Promise.resolve(clone(D.logs));
     case "clear_logs": D.logs = []; return Promise.resolve();
     case "check_updates": {
-      const rel = (version, relation, pre) => ({ version, name: version, date: "", url: "", relation, asset_name: `TheTimeVortex-SmartHome-${version}-x86_64.AppImage`, asset_url: "https://example.invalid/demo" });
+      const rel = (version, relation, pre) => ({ version, name: version, date: "", url: "", relation,
+        body: `## What's new in ${version}\n\n- Demo release notes with **bold**, \`code\` and a [link](https://github.com)\n- Second item\n\n---\n\nPlain paragraph text.`, asset_name: `TheTimeVortex-SmartHome-${version}-x86_64.AppImage`, asset_url: "https://example.invalid/demo" });
       const releases = args.prerelease
         ? [rel("0.2.0-alpha1", "newer"), rel("0.1.0-alpha1", "older")]
         : [rel("0.1.0", "same")];

@@ -264,6 +264,22 @@ select option { background: var(--deep); }
 .paste-row { display: flex; gap: 10px; margin-top: 12px; max-width: 560px; }
 .paste-row .input { flex: 1; min-width: 0; font-family: ui-monospace, "JetBrains Mono", Consolas, monospace; }
 
+/* release notes */
+.notes-card { width: min(620px, 100%); display: flex; flex-direction: column; overflow: hidden; }
+.modal-card p.notes-meta { font-size: 12px; color: var(--faint); margin-bottom: 12px; }
+.notes-body { flex: 1; min-height: 0; overflow: auto; background: var(--deep); border-radius: 12px; padding: 14px 18px; font-size: 13px; line-height: 1.6; }
+.notes-body h4, .notes-body h5 { margin: 14px 0 6px; font-size: 14px; }
+.notes-body h5 { font-size: 13px; }
+.notes-body > :first-child { margin-top: 0; }
+.notes-body p { margin: 6px 0; color: var(--text); font-size: 13px; }
+.notes-body ul { margin: 6px 0; padding-left: 20px; }
+.notes-body code { background: var(--bg); border-radius: 6px; padding: 1px 5px; font-family: ui-monospace, "JetBrains Mono", Consolas, monospace; font-size: 12px; }
+.notes-body pre { background: var(--bg); border-radius: 8px; padding: 10px 12px; overflow: auto; }
+.notes-body pre code { background: none; padding: 0; }
+.notes-body a { color: var(--accent); }
+.notes-body hr { border: 0; border-top: 1px solid var(--line); margin: 12px 0; }
+.notes-empty { color: var(--muted); }
+
 /* share modal */
 .share-card { width: min(360px, 100%); }
 .qr { margin: 16px auto 12px; width: min(260px, 100%); aspect-ratio: 1; background: #fff; border-radius: 12px; overflow: hidden; }

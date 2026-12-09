@@ -100,6 +100,9 @@ pub struct Release {
     pub name: String,
     pub date: String,
     pub url: String,
+    /// Release notes as written on GitHub (Markdown); shown in the
+    /// Release notes dialog on the About tab.
+    pub body: String,
     /// "newer", "same" or "older" than the running app.
     pub relation: &'static str,
     /// This platform's file in the release; empty if there is none.
@@ -206,6 +209,7 @@ async fn fetch_channel(prerelease: bool) -> Result<Vec<Release>, String> {
                 name: text(r, "name").trim().to_string(),
                 date: text(r, "published_at"),
                 url: text(r, "html_url"),
+                body: text(r, "body").trim().to_string(),
                 version,
                 relation,
                 asset_name,

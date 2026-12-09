@@ -385,6 +385,16 @@ Drafts are never listed. The dropdown is newest first and marks the newest
 and the installed version. Any version in it can be installed: **Install
 update**, **Reinstall** (same version) or **Downgrade** (older).
 
+**Release notes.** The **Release notes** button opens a dialog in the app
+(not the browser) with the notes of the version picked in the dropdown. If no
+update check has run yet, it runs one first. The notes are the release's
+`body` from GitHub's API (`Release.body` in `updates.rs`), which is Markdown.
+`renderNotes` in `ui/app.js` renders the common parts: headings, `-`/`*`
+lists, `**bold**`, `` `code` ``, code blocks, `---` rules and links. All
+text is escaped before formatting, so a release can't inject HTML. Links open
+in the browser and only `http(s)` addresses become links. **View on GitHub**
+in the dialog opens the release page.
+
 **Version order** (`updates::compare`): the leading `v` is ignored, the numbers
 are compared first, and a version without a suffix beats the same version
 with one. Suffixes compare piece by piece, letters and numbers separately:

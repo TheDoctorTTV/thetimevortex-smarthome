@@ -405,6 +405,20 @@
     </div>
   </div>
 
+  <!-- Release notes for the version picked on About (GitHub's Markdown,
+       rendered by renderNotes in app.js). -->
+  <div class="modal" id="notes-modal" hidden>
+    <div class="modal-card sheet notes-card">
+      <h3 id="notes-title">Release notes</h3>
+      <p class="notes-meta" id="notes-meta"></p>
+      <div class="notes-body" id="notes-body"></div>
+      <div class="actions">
+        <button class="btn outline" id="notes-github">View on GitHub</button>
+        <button class="btn primary" id="notes-close">Close</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Export: a one-time 6-digit code (and the same code as a QR) while
        this device searches for the importing one. See transfer.rs. -->
   <div class="modal" id="export-modal" hidden>
