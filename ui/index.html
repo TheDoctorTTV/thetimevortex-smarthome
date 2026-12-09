@@ -22,29 +22,30 @@
           <span class="ni-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 9.5V20h13V9.5"/><path d="M10 20v-5h4v5"/></svg></span>
           <span class="ni-label">Home</span>
         </button>
-        <button class="nav-item" data-page="devices">
-          <span class="ni-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M9.5 9v2.5M14.5 9v2.5"/><path d="M12 15v1"/></svg></span>
-          <span class="ni-label">Devices</span>
-        </button>
-        <button class="nav-item" data-page="settings">
-          <span class="ni-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg></span>
-          <span class="ni-label">Settings</span>
-        </button>
-        <button class="nav-item" data-page="console">
-          <span class="ni-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4.5" width="18" height="15" rx="3"/><path d="m7.5 10 3 2.5-3 2.5M13 15h3.5"/></svg></span>
-          <span class="ni-label">Console</span>
-        </button>
         <button class="nav-item" data-page="about">
           <span class="ni-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 11v5"/><path d="M12 8h.01"/></svg></span>
           <span class="ni-label">About</span>
+        </button>
+        <!-- Hidden until the About icon is tapped 7 times (see unlockTap in app.js). -->
+        <button class="nav-item" data-page="debug" id="tab-debug" hidden>
+          <span class="ni-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="8" width="10" height="12" rx="5"/><path d="M9.5 8a2.5 2.5 0 0 1 5 0M12 12v8M4 13h3M17 13h3M5 8l2.5 2M19 8l-2.5 2M5 19l2.5-2M19 19l-2.5-2"/></svg></span>
+          <span class="ni-label">Debug</span>
         </button>
       </nav>
     </aside>
 
     <main>
-      <!-- ============================== HOME -->
+      <!-- ============================== HOME
+           Devices live here too: ✎ switches the tiles into edit mode (tap a tile
+           to edit it, arrows to reorder), ＋ opens the Add devices sheet. -->
       <section class="page active" id="page-home">
         <div class="section-head">
+          <div class="head-start">
+            <button class="icon-btn" id="btn-edit" title="Edit devices">
+              <svg class="i-edit" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/></svg>
+              <svg class="i-done" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>
+            </button>
+          </div>
           <div class="title">
             <h2>Home</h2>
             <span class="status-pill" id="online-pill"><i></i><span>…</span></span>
@@ -53,30 +54,30 @@
             <button class="icon-btn" id="btn-refresh" title="Refresh">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 4v5h-5"/></svg>
             </button>
+            <button class="icon-btn" id="btn-add-sheet" title="Add devices">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+            </button>
           </div>
         </div>
         <div class="body">
 
-        <div class="tile-grid" id="tiles">
-          <!-- Summary tile: same size as a plug tile, like the weather card in Smart Life -->
-          <div class="summary">
-            <div class="sum-top">
-              <div class="sum-big"><span id="st-on">—</span><small>plugs on</small></div>
-            </div>
-            <div class="sum-rows">
-              <div><span>Drawing</span><b id="st-power">—</b></div>
-              <div><span>Status</span><b id="st-status">—</b></div>
-              <div><span>Refreshed</span><b id="st-refresh">Never</b></div>
-            </div>
+        <!-- Summary banner, above the tiles -->
+        <div class="banner" id="banner">
+          <div class="ban-big"><span id="st-on">—</span><small>on</small></div>
+          <div class="ban-stats">
+            <div><span>Drawing</span><b id="st-power">—</b></div>
+            <div><span>Refreshed</span><b id="st-refresh">Never</b></div>
           </div>
-          <div class="plug-grid" id="plug-grid"></div>
         </div>
+
+        <p class="edit-hint" id="edit-hint" hidden>Tap a device to edit or remove it. Use the arrows to change the order.</p>
+        <div class="tile-grid" id="plug-grid"></div>
 
         <div class="empty" id="home-empty" hidden>
           <div class="empty-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v8"/><path d="M7.05 6.05a7 7 0 1 0 9.9 0"/></svg></div>
-          <p>No plugs yet.</p>
-          <p class="muted">Add your Smart Life plugs on the Devices tab.</p>
-          <button class="btn primary" data-goto="devices">Add devices</button>
+          <p>No devices yet.</p>
+          <p class="muted">Scan your network or add one manually. Tuya devices also need their keys, from Settings → Import from Tuya cloud.</p>
+          <button class="btn primary" id="btn-empty-add">Add devices</button>
         </div>
 
         <div class="actions center" id="home-actions">
@@ -86,66 +87,17 @@
         </div>
       </section>
 
-      <!-- ============================== DEVICES -->
-      <section class="page" id="page-devices">
-        <div class="section-head">
-          <div class="title">
-            <h2>Devices</h2>
-            <span class="status-pill" id="dev-count-pill"><i></i><span>0 devices</span></span>
-          </div>
-        </div>
-        <div class="body">
-
-        <div class="dev-list" id="dev-list"></div>
-
-        <form class="editor" id="editor" hidden autocomplete="off">
-          <div class="sub">EDIT DEVICE</div>
-          <div class="form-grid">
-            <div class="field"><label>Name</label><input class="input" name="name" placeholder="Desk lamp"></div>
-            <div class="field"><label>Device ID</label><input class="input" name="id" placeholder="From Smart Life → Device information" required></div>
-            <div class="field"><label>Local key</label>
-              <div class="input-wrap"><input class="input" name="key" type="password" placeholder="16 characters" maxlength="16"><button type="button" class="eye" id="key-eye" title="Show key">👁</button></div>
-            </div>
-            <div class="field"><label>IP address</label><input class="input" name="ip" placeholder="Found by Scan network" inputmode="decimal"></div>
-            <div class="field"><label>Protocol</label>
-              <div class="select-wrap"><select class="input" name="version">
-                <option value="auto">Automatic</option><option value="3.3">3.3</option><option value="3.4">3.4</option><option value="3.5">3.5</option>
-              </select></div>
-            </div>
-            <div class="field"><label>Switch data point</label><input class="input" name="switch_dp" placeholder="Automatic" inputmode="numeric"></div>
-          </div>
-          <div class="actions">
-            <button type="button" class="btn outline" id="ed-cancel">Cancel</button>
-            <button type="button" class="btn secondary" id="ed-remove">Remove</button>
-            <button type="submit" class="btn primary">Save</button>
-          </div>
-        </form>
-
-        <div class="sub">FIND DEVICES</div>
-        <p class="hint">Scan looks for Tuya plugs on your Wi-Fi and fills in their IP addresses. Devices need their ID and local key first.</p>
-        <div class="row-buttons">
-          <button class="btn secondary" id="btn-scan">Scan network</button>
-          <button class="btn outline" id="btn-add">Add manually</button>
-        </div>
-        <div class="scan-results" id="scan-results" hidden></div>
-
-        <div class="sub">SHARE WITH ANOTHER DEVICE</div>
-        <p class="hint">Copy your devices, keys included, to the app on your phone or another computer. Nothing is sent over the network.</p>
-        <div class="row-buttons">
-          <button class="btn primary" id="btn-share">Show share code</button>
-          <button class="btn secondary" id="btn-scan-share" hidden>Scan share code</button>
-        </div>
-        <div class="paste-row">
-          <input class="input" id="share-input" placeholder="Or paste a share code (SB1:…)" autocomplete="off" spellcheck="false">
-          <button class="btn outline" id="btn-paste-import">Import</button>
-        </div>
-
-        </div>
-      </section>
-
-      <!-- ============================== SETTINGS -->
+      <!-- ============================== SETTINGS
+           Not a tab: opened from the gear on About, ← goes back there. -->
       <section class="page" id="page-settings">
-        <div class="section-head"><div class="title"><h2>Settings</h2></div></div>
+        <div class="section-head">
+          <div class="head-start">
+            <button class="icon-btn" data-goto="about" title="Back to About">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5"/><path d="m11 6-6 6 6 6"/></svg>
+            </button>
+          </div>
+          <div class="title"><h2>Settings</h2></div>
+        </div>
         <div class="body">
         <!-- Each section is a <details> card; app.js remembers which are open. -->
         <details class="card" data-card="theme">
@@ -197,6 +149,21 @@
           </div>
         </details>
 
+        <details class="card" data-card="share">
+          <summary><span>Share &amp; import</span></summary>
+          <div class="card-body">
+            <p class="hint">Copy your devices, keys included, to the app on your phone or another computer. Nothing is sent over the network.</p>
+            <div class="row-buttons">
+              <button class="btn primary" id="btn-share">Show share code</button>
+              <button class="btn secondary" id="btn-scan-share" hidden>Scan share code</button>
+            </div>
+            <div class="paste-row">
+              <input class="input" id="share-input" placeholder="Or paste a share code (SB1:…)" autocomplete="off" spellcheck="false">
+              <button class="btn outline" id="btn-paste-import">Import</button>
+            </div>
+          </div>
+        </details>
+
         <details class="card" data-card="cloud">
           <summary><span>Import from Tuya cloud</span></summary>
           <div class="card-body">
@@ -207,7 +174,7 @@
                 <li>Cloud → Development → <b>Create Cloud Project</b>. Pick "Smart Home" and the data center for your region.</li>
                 <li>Open the project → Devices → Link App Account → <b>Add App Account</b>, then scan the QR code from the Smart Life app (Me → scan icon, top right).</li>
                 <li>Copy the <b>Access ID</b> and <b>Access Secret</b> from the project's Overview into the boxes below.</li>
-                <li>For "Any device ID": in Smart Life, open a plug → ✎ (top right) → Device Information → <b>Virtual ID</b>.</li>
+                <li>For "Any device ID": in Smart Life, open any device → ✎ (top right) → Device Information → <b>Virtual ID</b>.</li>
               </ol>
               <p class="muted">Your secret is only used for this import and is never saved. After importing, everything runs locally.</p>
             </details>
@@ -224,7 +191,7 @@
               </div>
               <div class="field"><label>Access ID</label><input class="input" name="access_id" placeholder="Client ID"></div>
               <div class="field"><label>Access Secret</label><input class="input" name="access_secret" type="password" placeholder="Client secret"></div>
-              <div class="field"><label>Any device ID</label><input class="input" name="device_id" placeholder="Virtual ID of one plug"></div>
+              <div class="field"><label>Any device ID</label><input class="input" name="device_id" placeholder="Virtual ID of any device"></div>
             </form>
             <div class="actions">
               <button class="btn primary" id="btn-import">Import devices</button>
@@ -234,24 +201,71 @@
         </div>
       </section>
 
-      <!-- ============================== CONSOLE -->
-      <section class="page" id="page-console">
-        <div class="section-head"><div class="title"><h2>Console</h2></div></div>
+      <!-- ============================== DEBUG
+           Hidden tab, unlocked by tapping the About icon 7 times. Everything
+           here stays on this device; local keys are hidden unless asked for. -->
+      <section class="page" id="page-debug">
+        <div class="section-head"><div class="title"><h2>Debug</h2></div></div>
         <div class="body">
-          <div class="console" id="console"></div>
-          <div class="actions">
-            <button class="btn outline" id="btn-clear-log">Clear</button>
-            <button class="btn primary" id="btn-copy-log">Copy all</button>
+        <details class="card" data-dcard="console" open>
+          <summary><span>Console</span><span class="sum-val" id="dbg-log-count"></span></summary>
+          <div class="card-body">
+            <div class="console" id="console"></div>
+            <div class="actions">
+              <button class="btn outline" id="btn-clear-log">Clear</button>
+              <button class="btn primary" id="btn-copy-log">Copy all</button>
+            </div>
           </div>
+        </details>
+
+        <details class="card" data-dcard="status">
+          <summary><span>Device status</span><span class="sum-val" id="dbg-status-sum"></span></summary>
+          <div class="card-body">
+            <p class="hint">The last reply from each device, as the backend sent it.</p>
+            <pre class="dump" id="dbg-status"></pre>
+            <div class="actions">
+              <button class="btn secondary" id="btn-dbg-refresh">Refresh all</button>
+              <button class="btn secondary" id="btn-dbg-scan">Scan network</button>
+            </div>
+          </div>
+        </details>
+
+        <details class="card" data-dcard="config">
+          <summary><span>Config</span></summary>
+          <div class="card-body">
+            <p class="hint">What's saved in config.json.</p>
+            <label class="check"><input type="checkbox" id="dbg-keys"><span></span>Show local keys</label>
+            <pre class="dump" id="dbg-config"></pre>
+          </div>
+        </details>
+
+        <details class="card" data-dcard="app">
+          <summary><span>App</span></summary>
+          <div class="card-body">
+            <div class="info-card dbg-info" id="dbg-app"></div>
+          </div>
+        </details>
+
+        <div class="actions">
+          <button class="btn outline" id="btn-dbg-hide">Hide debug tab</button>
+          <button class="btn primary" id="btn-dbg-report">Copy debug report</button>
+        </div>
         </div>
       </section>
 
       <!-- ============================== ABOUT -->
       <section class="page" id="page-about">
+        <div class="section-head about-head">
+          <div class="head-end">
+            <button class="icon-btn" data-goto="settings" title="Settings">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+            </button>
+          </div>
+        </div>
         <div class="about">
-          <img class="app-icon" src="icon.png" alt="">
+          <img class="app-icon" id="about-icon" src="icon.png" alt="">
           <h2>TheTimeVortex SmartHome</h2>
-          <p class="muted">Turn your Smart Life plugs on and off, straight over your Wi-Fi.</p>
+          <p class="muted">Control your smart home devices over your own network. No cloud servers needed.</p>
           <span class="status-pill" id="update-pill"><i></i><span>v0.1.0</span></span>
           <div class="info-card">
             <div><span>Protocol</span><span>Tuya local 3.3 · 3.4 · 3.5</span></div>
@@ -294,6 +308,54 @@
       </div>
     </div>
   </div>
+  <!-- Add devices sheet (＋ on Home): scan the network or add one by hand. -->
+  <div class="modal" id="add-modal" hidden>
+    <div class="modal-card sheet">
+      <h3>Add devices</h3>
+      <p>Scan looks for Tuya devices on your network and fills in their IP addresses. Devices need their ID and local key first.</p>
+      <div class="row-buttons sheet-buttons">
+        <button class="btn primary" id="btn-scan">Scan network</button>
+        <button class="btn secondary" id="btn-add">Add manually</button>
+      </div>
+      <div class="scan-results" id="scan-results" hidden></div>
+      <div class="actions">
+        <button class="btn outline" id="add-close">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Device editor: opened by tapping a tile in edit mode, or "Add manually". -->
+  <div class="modal" id="editor-modal" hidden>
+    <form class="modal-card sheet editor" id="editor" autocomplete="off">
+      <h3 id="editor-title">Edit device</h3>
+      <div class="form-grid">
+        <!-- No protocol is preselected: the user picks it (app.js fills the list from PROTOCOLS). -->
+        <div class="field"><label>Protocol</label>
+          <div class="select-wrap"><select class="input" name="protocol" required></select></div>
+        </div>
+        <div class="field"><label>Name</label><input class="input" name="name" placeholder="Desk lamp"></div>
+        <div class="field"><label>Device ID</label><input class="input" name="id" placeholder="The device's own ID" required></div>
+        <div class="field"><label>IP address</label><input class="input" name="ip" placeholder="Found by Scan network" inputmode="decimal"></div>
+        <!-- Fields below only apply to one protocol; data-only hides them for the others. -->
+        <div class="field" data-only="tuya"><label>Local key</label>
+          <div class="input-wrap"><input class="input" name="key" type="password" placeholder="16 characters" maxlength="16"><button type="button" class="eye" id="key-eye" title="Show key">👁</button></div>
+        </div>
+        <div class="field" data-only="tuya"><label>Tuya version</label>
+          <div class="select-wrap"><select class="input" name="version">
+            <option value="auto">Automatic</option><option value="3.3">3.3</option><option value="3.4">3.4</option><option value="3.5">3.5</option>
+          </select></div>
+        </div>
+        <div class="field" data-only="tuya"><label>Switch data point</label><input class="input" name="switch_dp" placeholder="Automatic" inputmode="numeric"></div>
+      </div>
+      <p class="hint editor-hint" id="editor-hint" hidden>Choose a protocol to see the rest of the settings.</p>
+      <div class="actions">
+        <button type="button" class="btn outline" id="ed-cancel">Cancel</button>
+        <button type="button" class="btn secondary" id="ed-remove">Remove</button>
+        <button type="submit" class="btn primary">Save</button>
+      </div>
+    </form>
+  </div>
+
   <!-- Share code: QR for phones, text for computers. Hidden again after 60 s. -->
   <div class="modal" id="share-modal" hidden>
     <div class="modal-card share-card">
@@ -301,7 +363,7 @@
       <p id="share-count"></p>
       <div class="qr" id="share-qr"></div>
       <div class="share-text" id="share-text"></div>
-      <p class="share-warn">Anyone who sees this code can control your plugs from your Wi-Fi.</p>
+      <p class="share-warn">Anyone who sees this code can control your devices from your Wi-Fi.</p>
       <div class="actions">
         <span class="share-timer" id="share-timer"></span>
         <button class="btn outline" id="share-close">Close</button>

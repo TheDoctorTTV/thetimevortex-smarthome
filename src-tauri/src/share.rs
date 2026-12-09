@@ -6,7 +6,7 @@
 //! codes being misread.
 //!
 //! The code contains the local keys in readable form: anyone who has it can
-//! control the plugs from the same network. The UI only shows it on request
+//! control the devices from the same network. The UI only shows it on request
 //! and hides it again after a minute.
 
 use crate::config::Device;
@@ -60,10 +60,12 @@ pub fn decode(code: &str) -> Result<Vec<Device>, String> {
         d.name = d.name.trim().to_string();
         d.key = d.key.trim().to_string();
         d.ip = d.ip.trim().to_string();
+        // Codes from before 0.3.0 have no protocol; fill it in where it's provable.
+        d.infer_protocol();
         if d.id.is_empty() {
             return Err("The share code has a device without an ID".into());
         }
-        if !d.key.is_empty() {
+        if d.is_tuya() && !d.key.is_empty() {
             tuya::parse_key(&d.key).map_err(|e| format!("{}: {e}", d.id))?;
         }
         if !VERSIONS.contains(&d.version.as_str()) {
@@ -97,6 +99,9 @@ pub fn merge(into: &mut Vec<Device>, incoming: Vec<Device>) -> MergeResult {
         let before = format!("{old:?}");
         if !new.name.is_empty() {
             old.name = new.name;
+        }
+        if !new.protocol.is_empty() {
+            old.protocol = new.protocol;
         }
         if !new.key.is_empty() {
             old.key = new.key;

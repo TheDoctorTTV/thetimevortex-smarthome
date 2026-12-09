@@ -1,18 +1,20 @@
 # TheTimeVortex SmartHome
 
-Turn your **Smart Life / Tuya** smart plugs on and off straight over your Wi-Fi.
-After a one-time setup, nothing goes through the cloud.
+Control your smart home devices straight over your local network. The app
+never needs to talk to cloud or third-party servers to control them. Tuya
+(Smart Life) devices need an optional one-time key import; after that,
+everything stays local.
 
 Runs on **Windows**, **Linux** (AppImage) and **Android**.
 
 ## Features
 
-- One-tap power buttons for every plug, plus **All on / All off**
+- One-tap power buttons for every device, plus **All on / All off**
 - Live power draw for plugs with energy monitoring
-- **Scan network** finds your plugs' IP addresses automatically
-- One-time **import from the Tuya cloud** fetches every plug's ID and local key
+- **Scan network** finds your devices' IP addresses automatically
+- One-time **import from the Tuya cloud** fetches every Tuya device's ID and local key
 - Supports Tuya local protocol **3.3, 3.4 and 3.5** (detected automatically)
-- 10 color themes, a log console and auto-refresh
+- 10 color themes and auto-refresh
 
 ## Setting up your plugs
 
@@ -26,7 +28,7 @@ has to be fetched once from Tuya's developer cloud:
 3. In the project, go to **Devices → Link App Account → Add App Account**, then
    scan the QR code with Smart Life (Me tab → scan icon, top right).
 4. Copy the **Access ID** and **Access Secret** from the project's Overview page.
-5. In TheTimeVortex SmartHome, go to **Devices → Import from Tuya cloud**. Paste both values,
+5. In TheTimeVortex SmartHome, go to **About → ⚙ Settings → Import from Tuya cloud**. Paste both values,
    pick your region and enter one plug's device ID (Smart Life → open the plug →
    ✎ → Device Information → Virtual ID). Then press **Import devices**.
 

@@ -7,7 +7,7 @@ mod share;
 mod tuya;
 mod updates;
 
-use config::{Config, Device, Settings};
+use config::{Config, Device, Settings, PROTOCOLS, PROTOCOL_TUYA};
 use serde::Serialize;
 use serde_json::{Map, Value};
 use std::collections::{HashMap, HashSet};
@@ -102,8 +102,13 @@ async fn talk(state: &AppState, id: &str, set: Option<bool>) -> DeviceStatus {
         return DeviceStatus::failed(id, "Unknown device".into());
     };
     let label = if dev.name.is_empty() { dev.id.clone() } else { dev.name.clone() };
+    match dev.protocol.as_str() {
+        PROTOCOL_TUYA => {}
+        "" => return DeviceStatus::failed(id, "Choose this device's protocol: ✎ on Home, then tap the device.".into()),
+        other => return DeviceStatus::failed(id, format!("This version can't control \"{other}\" devices yet.")),
+    }
     if dev.ip.trim().is_empty() {
-        return DeviceStatus::failed(id, "No IP address yet. Use Scan network on the Devices tab.".into());
+        return DeviceStatus::failed(id, "No IP address yet. Use ＋ → Scan network on Home.".into());
     }
     let key = match tuya::parse_key(&dev.key) {
         Ok(k) => k,
@@ -179,10 +184,17 @@ fn save_device(state: State<'_, AppState>, device: Device, original_id: Option<S
     device.key = device.key.trim().to_string();
     device.ip = device.ip.trim().to_string();
     device.name = device.name.trim().to_string();
+    device.protocol = device.protocol.trim().to_lowercase();
     if device.id.is_empty() {
         return Err("Device ID is required".into());
     }
-    if !device.key.is_empty() {
+    if device.protocol.is_empty() {
+        return Err("Choose the device's protocol".into());
+    }
+    if !PROTOCOLS.contains(&device.protocol.as_str()) {
+        return Err(format!("Unknown protocol \"{}\"", device.protocol));
+    }
+    if device.is_tuya() && !device.key.is_empty() {
         tuya::parse_key(&device.key)?;
     }
     if device.version.is_empty() {
@@ -264,6 +276,10 @@ async fn scan_network(state: State<'_, AppState>) -> Result<ScanResult, String> 
     for (id, b) in &bcast {
         ip_owner.insert(b.ip.clone(), id.clone());
         if let Some(d) = devices.iter_mut().find(|d| &d.id == id) {
+            // A Tuya broadcast with this ID proves the protocol.
+            if d.protocol.is_empty() {
+                d.protocol = PROTOCOL_TUYA.into();
+            }
             if d.ip != b.ip {
                 d.ip = b.ip.clone();
                 updated += 1;
@@ -283,6 +299,7 @@ async fn scan_network(state: State<'_, AppState>) -> Result<ScanResult, String> 
     }
     let needing: Vec<Device> = devices
         .iter()
+        .filter(|d| d.is_tuya())
         .filter(|d| !ip_owner.values().any(|id| id == &d.id))
         .filter(|d| tuya::parse_key(&d.key).is_ok())
         .cloned()
@@ -364,6 +381,9 @@ async fn scan_network(state: State<'_, AppState>) -> Result<ScanResult, String> 
             if let Some(cd) = c.devices.iter_mut().find(|x| x.id == d.id) {
                 cd.ip = d.ip.clone();
                 cd.version = d.version.clone();
+                if cd.protocol.is_empty() {
+                    cd.protocol = d.protocol.clone();
+                }
             }
         }
     })?;
@@ -400,6 +420,9 @@ async fn cloud_import(
         for cd in &list {
             match c.devices.iter_mut().find(|d| d.id == cd.id) {
                 Some(d) => {
+                    if d.protocol.is_empty() {
+                        d.protocol = PROTOCOL_TUYA.into();
+                    }
                     if d.key != cd.key || d.name.is_empty() {
                         d.key = cd.key.clone();
                         if d.name.is_empty() {
@@ -412,6 +435,7 @@ async fn cloud_import(
                     c.devices.push(Device {
                         id: cd.id.clone(),
                         name: cd.name.clone(),
+                        protocol: PROTOCOL_TUYA.into(),
                         key: cd.key.clone(),
                         ..Device::default()
                     });

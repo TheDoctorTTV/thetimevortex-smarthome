@@ -10,40 +10,133 @@ every platform. CSS rearranges it based on the screen width:
 | > 720 px     | Sidebar on the left (`.nav`)       | Auto-fill grid |
 | ≤ 720 px     | Bottom tab bar (same `.nav` element) | 2 per row    |
 
-- **Navigation.** `.nav` holds the brand and the five `.nav-item` buttons
-  (Home, Devices, Settings, Console, About). On desktop it's a sticky sidebar,
-  and the active item is an accent pill. On mobile it's fixed to the bottom,
-  and the active item's icon sits in a small accent pill. The brand is hidden
-  on mobile. `showPage()` in `app.js` switches pages.
+- **Navigation.** `.nav` holds the brand and the `.nav-item` tabs: Home,
+  About and, once unlocked, Debug (see [Debug tab](#debug-tab)). On desktop it's a sticky sidebar, and the active item is
+  an accent pill. On mobile it's fixed to the bottom, and the active item's
+  icon sits in a small accent pill. The brand is hidden on mobile.
+  `showPage()` in `app.js` switches pages.
+- **Pages without a tab.** Settings has no tab. It opens from the ⚙ button in
+  About's top-right corner, and its ← button goes back. `PARENT_TAB` in
+  `app.js` maps it to `about`, so the About tab stays highlighted while
+  Settings is open. Any element with `data-goto="<page>"` opens that page.
 - **Page layout.** Every page starts with a `.section-head`, a 3-column grid:
-  the title (and any status pill) is centered in `.title`, and page actions
-  such as Home's refresh button sit in `.head-end` in the top-right corner.
-  Everything below goes in a `.body` column (max 880 px), centered.
-- **Home.** Modeled on the Smart Life home screen: a centered title with the
-  refresh button in the top-right corner, then a centered grid of tiles.
-  - The first tile is the **summary** (plugs on, power draw, status, last
-    refresh). It's tinted with the theme accent.
-  - Each plug gets a tile with an outlet badge (top left), a power button
-    (top right), and the name and state at the bottom.
-  - `#plug-grid` uses `display: contents`, so the plug tiles share one grid
-    with the summary tile (`#tiles`).
-  - Tiles are a fixed 200 px wide (`justify-content: center`), so a few plugs
-    sit in the middle instead of filling the left side. On mobile, tiles are
-    two per row at full width.
+  `.head-start` (top-left), the title and any status pill centered in
+  `.title`, and `.head-end` (top-right). Everything below goes in a `.body`
+  column (max 880 px), centered. About has only the ⚙ in `.head-end`, no title.
+- **Home.** Home is also where devices are managed. There is no separate
+  Devices page, because it showed the same list.
+  - Header: ✎ edit mode (top left), the title with the online pill, then
+    ↻ refresh and ＋ add (top right). ↻ only asks known devices for their
+    state (about 1 s). ＋ opens the **Add devices** sheet: Scan network
+    (about 10 s, finds IPs) and Add manually. Scan results show in that
+    sheet. An unknown device's **Add** button opens the editor with its IP
+    filled in.
+  - The **banner** above the tiles shows how many devices are on, the power
+    draw and the last refresh, tinted with the theme accent. Reachability is
+    shown by the online pill.
+  - Each device gets a tile with an outlet badge (top left), a power button
+    (top right), and the name and state at the bottom. Tiles are a fixed
+    200 px wide (`justify-content: center`), so a few devices sit in the middle
+    instead of filling the left side. On mobile, tiles are two per row at full
+    width.
+  - **Edit mode** (✎, which turns into ✓ while on): tiles get a dashed
+    outline, the power button is replaced by ‹ › to reorder (`move_device`),
+    and tapping a tile opens the **device editor** sheet (edit or remove). A
+    tile also says what's still missing ("Needs local key and IP address").
+    All off / All on are hidden while editing. Leaving Home ends edit mode.
   - **All off / All on** sit centered below the grid and are hidden when
     there are no devices.
-- **Devices.** The device list, Scan network / Add manually, and sharing.
+- **Sheets.** The Add devices sheet and the device editor are `.modal`
+  pop-ups (`.modal-card.sheet`, up to 560 px wide). Clicking outside closes
+  the Add devices sheet, unless a scan is running. The editor only closes with
+  Cancel, Save or Remove, so a stray click can't throw away typing.
 - **Settings.** Each section is a collapsible `<details class="card">`:
-  Theme, General, Network scan, and Import from Tuya cloud. The collapsed
-  header shows the current value where it helps (theme name, scan interval).
-  Which cards are open is kept in `localStorage` (`settings-open`). It's
-  specific to each install and isn't saved to the config file. The cloud import
-  lives here and not on its own tab: it's a one-time setup, and a sixth tab
-  would crowd the mobile bottom bar. After an import, the app switches to
-  Devices and runs a scan there.
+  Theme, General, Network scan, Share & import, and Import from Tuya cloud.
+  The collapsed header shows the current value where it helps (theme name,
+  scan interval). Which cards are open is kept in `localStorage`
+  (`settings-open`). It's specific to each install and isn't saved to the
+  config file. After a cloud import, the app switches to Home, opens the Add
+  devices sheet and runs a scan there.
 - **Themes.** All colors come from the 10 theme variables (`--bg`, `--deep`,
   `--accent`, `--accent2`, `--tile`), so every new element follows the
   selected theme.
+
+## Debug tab
+
+The log console lives on a hidden **Debug** tab. It works like Android's
+developer options: tap the app icon on About 7 times. From the 3rd tap a
+toast counts down ("You are 4 taps away from debug mode"). Taps more than
+3 s apart start the count over. After unlocking, the tab sits after About in
+the menu.
+
+- The unlock is stored in `localStorage` (`debug-unlocked`), so it's per
+  install and isn't in the config file or share codes. **Hide debug tab** at
+  the bottom of the page removes it again.
+- The page is collapsible cards like Settings. Everything refreshes every
+  1.5 s while the page is open (`renderConsole` + `renderDebug`), and a dump
+  is only rewritten when its text changed, so scrolling and selecting survive.
+
+| Card | Shows |
+|---|---|
+| Console | The log (same as the old Console tab), with Clear and Copy all |
+| Device status | The last `DeviceStatus` from the backend for each device, as JSON. Refresh all and Scan network buttons (the scan prints its details to the log). |
+| Config | `config.json` as the app holds it. Local keys are masked unless **Show local keys** is ticked. |
+| App | Version, platform, config folder, device count, last refresh and scan, whether a scan or requests are running, window size |
+
+**Copy debug report** copies all of the above (app info, device status,
+config and the whole log) as one text block for bug reports. Local keys are
+always masked in it, even when Show local keys is ticked. Nothing else is
+redacted: IPs and device IDs only mean something on your own network.
+
+## Device protocols
+
+Every device has a `protocol` field that says how the app talks to it. The
+app isn't tied to one brand, so there is **no default protocol**: a new
+device starts with none, and the user picks one in the editor.
+
+| Value | Talks to | Code |
+|---|---|---|
+| `tuya` | Tuya / Smart Life devices, local protocol 3.3 to 3.5 | `tuya.rs` |
+| empty | Nothing yet. The tile says "Choose this device's protocol". | |
+
+The known values are `PROTOCOLS` in `src-tauri/src/config.rs`, and the
+UI has a matching `PROTOCOLS` list (value and label) in `ui/app.js`. A new
+protocol has to be added to both.
+
+**Config shape.** `Device` stays one flat struct: `id`, `name`, `protocol`
+and `ip` are shared, and `key`, `version` and `switch_dp` are Tuya-only
+(left empty for others). Nesting the per-protocol settings would have broken
+existing config files and `SB1` share codes.
+
+**Why text and not an enum.** `protocol` is a `String`, checked against
+`PROTOCOLS` when a device is saved. With a Rust enum, a config or share code
+from a newer version containing a protocol this version doesn't know would
+fail to parse. `Config::load` then renames the whole file to
+`config.invalid.json` and starts empty. As text, such a device loads, its
+tile says "This version can't control … devices yet", and the editor keeps
+the value.
+
+**Filling it in for old configs.** Configs and share codes from before
+0.3.0 have no `protocol`. `Device::infer_protocol` fills it in only when the
+other fields prove it. A local key, a protocol version other than `auto`,
+or a switch data point only exist for Tuya, so any of them means `tuya`. A
+device with none of these stays empty for the user to choose. `Config::load`
+runs this on every device and saves the file once if anything changed.
+
+Other places that set it, but only from proof and never over a value the user
+chose:
+- **Tuya cloud import:** adds devices as `tuya`, and sets `tuya` on matching
+  devices with an empty protocol.
+- **Network scan:** a Tuya discovery broadcast naming a device's ID sets
+  `tuya` if it was empty. Only `tuya` devices take part in matching keys to
+  unknown IPs.
+- **Scan results' Add button:** the scan only finds Tuya devices so far, so
+  the editor opens with `tuya` already picked.
+
+**Editor.** The Protocol dropdown comes first. "Choose…" is only listed while
+nothing is chosen. Fields with `data-only="<protocol>"` show only for that
+protocol, so Local key, Tuya version and Switch data point appear once Tuya is
+picked. `save_device` refuses an empty or unknown protocol.
 
 ## Build scripts
 
@@ -169,6 +262,10 @@ are compared first, and a version without a suffix beats the same version
 with one. Suffixes compare piece by piece, letters and numbers separately:
 `0.1.0` > `0.1.0-beta1` > `0.1.0-alpha10` > `0.1.0-alpha2`. The running
 version is `version` in `src-tauri/Cargo.toml`.
+Keep `version` in `src-tauri/tauri.conf.json` the same: the build scripts
+name the output files from it, and Tauri uses it for the Windows file
+version and Android's `versionCode`. (They had drifted to `0.1.0` before
+0.3.0-alpha1.)
 
 **Release files.** Each release needs one file per platform, matched by its
 ending:
@@ -203,8 +300,9 @@ is sent to the page as `update-progress` events.
 
 ## Sharing devices between installs
 
-**Devices → Share with another device** copies the device list (names, IDs,
-local keys, IPs, protocol, switch data point) to TheTimeVortex SmartHome on another phone
+**Settings → Share & import** (About → ⚙) copies the device list (names, IDs,
+protocols, IPs, and for Tuya the local keys, protocol version and switch
+data point) to TheTimeVortex SmartHome on another phone
 or computer. Nothing goes over the network: the data travels as a code.
 Settings such as the theme are not shared.
 
@@ -227,7 +325,10 @@ there, and `auto` doesn't overwrite a detected protocol version.
 
 `SB1:` + URL-safe base64 (no padding) of `{"devices":[…]}`, using the same
 device fields as the config file. `SB1` is a format version: a future format
-would use `SB2:` so old codes are never misread. Code: `src-tauri/src/share.rs`
+would use `SB2:` so old codes are never misread. Adding the `protocol` field
+in 0.3.0 didn't need `SB2`: older versions ignore fields they don't know, and
+codes from before 0.3.0 get their protocol filled in the same way as old
+configs (see [Device protocols](#device-protocols)). Code: `src-tauri/src/share.rs`
 (encode, QR, decode and validate, merge) and the `share_code`,
 `preview_share` and `import_share` commands in `lib.rs`.
 

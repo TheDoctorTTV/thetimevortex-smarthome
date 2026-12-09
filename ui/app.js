@@ -13,6 +13,12 @@ const THEMES = [
   ["ember", "Ember"], ["midnight", "Midnight"],
 ];
 
+// Local protocols this version can talk, as [value, label]. Must match
+// PROTOCOLS in src-tauri/src/config.rs. A device's protocol is never guessed
+// by the UI: a new device starts with none and the user picks one.
+const PROTOCOLS = [["tuya", "Tuya (Smart Life)"]];
+const protoName = (p) => PROTOCOLS.find(([v]) => v === p)?.[1].replace(/ \(.*\)$/, "") || p;
+
 const POWER_SVG =
   '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v8"/><path d="M7.05 6.05a7 7 0 1 0 9.9 0"/></svg>';
 // US outlet face (two slots + ground), shown in the round badge on each plug tile.
@@ -34,6 +40,7 @@ const launchedAt = Date.now();
 const FAIL_SCAN_COOLDOWN = 5 * 60 * 1000; // at most one scan-on-failure per 5 min
 let consoleTimer = null;
 let editingId = null;       // null = closed, "" = new device, else original id
+let editMode = false;       // Home tiles open the editor instead of switching
 
 const $ = (s, root = document) => root.querySelector(s);
 const $$ = (s, root = document) => [...root.querySelectorAll(s)];
@@ -107,27 +114,43 @@ function ago(date) {
 
 /* ================================================================ navigation */
 
+// Pages without a tab of their own, and the tab that stays highlighted for them.
+const PARENT_TAB = { settings: "about" };
+
 function showPage(name) {
-  $$(".tabs .nav-item").forEach((b) => b.classList.toggle("active", b.dataset.page === name));
+  const tab = PARENT_TAB[name] || name;
+  $$(".tabs .nav-item").forEach((b) => b.classList.toggle("active", b.dataset.page === tab));
+  if (name !== "home") setEditMode(false);
   $$(".page").forEach((p) => p.classList.toggle("active", p.id === `page-${name}`));
   clearInterval(consoleTimer);
-  if (name === "console") {
+  if (name === "debug") {
     renderConsole(true);
-    consoleTimer = setInterval(() => renderConsole(false), 1500);
+    renderDebug();
+    consoleTimer = setInterval(() => { renderConsole(false); renderDebug(); }, 1500);
   }
   window.scrollTo({ top: 0 });
 }
 
 /* ================================================================ home */
 
+function setEditMode(on) {
+  editMode = on && cfg.devices.length > 0;
+  $("#btn-edit").classList.toggle("active", editMode);
+  $("#btn-edit").title = editMode ? "Done editing" : "Edit devices";
+  renderHome();
+}
+
 function renderHome() {
   const devs = cfg.devices;
   $("#home-empty").hidden = devs.length > 0;
-  $("#tiles").hidden = devs.length === 0;
-  $("#home-actions").hidden = devs.length === 0;
+  $("#banner").hidden = devs.length === 0;
+  $("#plug-grid").hidden = devs.length === 0;
+  $("#home-actions").hidden = devs.length === 0 || editMode;
+  $("#edit-hint").hidden = !editMode;
+  $("#plug-grid").classList.toggle("editing", editMode);
   const details = cfg.settings.show_details;
 
-  $("#plug-grid").innerHTML = devs.map((d) => {
+  $("#plug-grid").innerHTML = devs.map((d, i) => {
     const st = status[d.id];
     const isBusy = busy.has(d.id);
     const on = st?.on === true;
@@ -137,19 +160,31 @@ function renderHome() {
     else if (offline) state = "Offline";
     else state = on ? "<b>On</b>" : "Off";
     if (st?.online && st.power != null) state += ` · ${st.power.toFixed(1)} W`;
-    const meta = details ? [d.ip || "no IP", st?.version ? `v${st.version}` : d.version !== "auto" ? `v${d.version}` : null].filter(Boolean).join(" · ") : "";
+    const ver = d.protocol === "tuya" ? (st?.version || (d.version !== "auto" ? d.version : "")) : "";
+    const meta = details ? [d.ip || "no IP", d.protocol ? `${protoName(d.protocol)}${ver ? " v" + ver : ""}` : null].filter(Boolean).join(" · ") : "";
+    // Edit mode: arrows instead of the power button, and what's still missing.
+    const missing = !d.protocol ? ["a protocol"] : [d.protocol === "tuya" && !d.key && "local key", !d.ip && "IP address"].filter(Boolean);
+    const corner = editMode
+      ? `<div class="order">
+           <button data-move="-1" data-id="${esc(d.id)}" ${i === 0 ? "disabled" : ""} title="Move earlier">‹</button>
+           <button data-move="1" data-id="${esc(d.id)}" ${i === devs.length - 1 ? "disabled" : ""} title="Move later">›</button>
+         </div>`
+      : `<button class="power ${on ? "on" : ""}" data-id="${esc(d.id)}" ${isBusy ? "disabled" : ""}
+           title="${on ? "Turn off" : "Turn on"}">${isBusy ? '<span class="spin"></span>' : POWER_SVG}</button>`;
+    const below = editMode
+      ? (missing.length ? `<div class="warnline">Needs ${missing.join(" and ")}</div>` : `<div class="meta">Tap to edit</div>`)
+      : `${meta ? `<div class="meta">${esc(meta)}</div>` : ""}
+         ${offline && st.error ? `<div class="err" title="${esc(st.error)}">${esc(st.error)}</div>` : ""}`;
     return `
-      <div class="plug ${on ? "on" : ""} ${offline ? "offline" : ""}">
+      <div class="plug ${on && !editMode ? "on" : ""} ${offline ? "offline" : ""}" data-tile="${esc(d.id)}">
         <div class="plug-top">
           <div class="plug-icon">${OUTLET_SVG}</div>
-          <button class="power ${on ? "on" : ""}" data-id="${esc(d.id)}" ${isBusy ? "disabled" : ""}
-            title="${on ? "Turn off" : "Turn on"}">${isBusy ? '<span class="spin"></span>' : POWER_SVG}</button>
+          ${corner}
         </div>
         <div class="txt">
           <div class="name" title="${esc(label(d))}">${esc(label(d))}</div>
           <div class="state">${state}</div>
-          ${meta ? `<div class="meta">${esc(meta)}</div>` : ""}
-          ${offline && st.error ? `<div class="err" title="${esc(st.error)}">${esc(st.error)}</div>` : ""}
+          ${below}
         </div>
       </div>`;
   }).join("");
@@ -170,12 +205,10 @@ function renderHome() {
     pill.classList.add(online === devs.length ? "ok" : online ? "warn" : "bad");
   }
 
-  $("#st-status").textContent = !devs.length ? "No devices" : busy.size ? "Refreshing" : online === devs.length ? "All reachable" : known.length ? `${devs.length - online} unreachable` : "Idle";
   $("#st-on").textContent = known.length ? `${onCount}/${devs.length}` : "—";
   $("#st-power").textContent = hasPower ? `${watts.toFixed(1)} W` : "—";
   $("#st-refresh").textContent = ago(lastRefresh);
-  $("#st-status").title = $("#st-status").textContent;
-  ["#btn-all-on", "#btn-all-off", "#btn-refresh"].forEach((s) => ($(s).disabled = !devs.length));
+  ["#btn-all-on", "#btn-all-off", "#btn-refresh", "#btn-edit"].forEach((s) => ($(s).disabled = !devs.length));
 }
 
 async function refreshOne(id) {
@@ -260,71 +293,65 @@ async function setPower(id, on) {
 
 async function setAll(on) {
   if (!on && cfg.settings.confirm_all_off) {
-    if (!(await confirmBox("Turn everything off?", `This switches off all ${cfg.devices.length} plug(s).`, "Turn off"))) return;
+    if (!(await confirmBox("Turn everything off?", `This switches off all ${cfg.devices.length} device(s).`, "Turn off"))) return;
   }
   await Promise.all(cfg.devices.map((d) => setPower(d.id, on)));
   lastRefresh = new Date();
   renderHome();
 }
 
-/* ================================================================ devices */
+/* ================================================================ devices
+   Managed from Home: the ＋ sheet (scan / add manually) and the editor pop-up. */
 
-function renderDevices() {
-  const devs = cfg.devices;
-  const pill = $("#dev-count-pill");
-  pill.lastElementChild.textContent = `${devs.length} device${devs.length === 1 ? "" : "s"}`;
-  pill.classList.toggle("ok", devs.length > 0);
+function openAddSheet() {
+  $("#add-modal").hidden = false;
+}
 
-  $("#dev-list").innerHTML = devs.length
-    ? devs.map((d, i) => {
-        const missing = [!d.key && "local key", !d.ip && "IP address"].filter(Boolean);
-        const meta = missing.length
-          ? `<span class="warnline">Needs ${missing.join(" and ")}</span>`
-          : `${esc(d.ip)} · ${d.version === "auto" ? "Protocol auto" : "v" + esc(d.version)}${d.switch_dp ? " · DP " + esc(d.switch_dp) : ""}`;
-        return `
-        <div class="dev">
-          <div class="order">
-            <button data-move="-1" data-id="${esc(d.id)}" ${i === 0 ? "disabled" : ""} title="Move up">▲</button>
-            <button data-move="1" data-id="${esc(d.id)}" ${i === devs.length - 1 ? "disabled" : ""} title="Move down">▼</button>
-          </div>
-          <div class="txt">
-            <div class="name">${esc(label(d))}</div>
-            <div class="meta">${meta}</div>
-          </div>
-          <button class="btn outline" data-edit="${esc(d.id)}">Edit</button>
-        </div>`;
-      }).join("")
-    : `<div class="dev-empty">No devices yet. Import them in Settings → Import from Tuya cloud, or add one manually.</div>`;
-
-  const s = cfg.settings;
-  const f = $("#cloud-form");
-  if (s.cloud_region) f.region.value = s.cloud_region;
-  if (s.cloud_access_id && !f.access_id.value) f.access_id.value = s.cloud_access_id;
+function closeAddSheet() {
+  $("#add-modal").hidden = true;
+  $("#scan-results").hidden = true;
+  $("#scan-results").innerHTML = "";
 }
 
 function openEditor(id) {
+  closeAddSheet();
   editingId = id;
-  const d = cfg.devices.find((x) => x.id === id) || { name: "", id: "", key: "", ip: "", version: "auto", switch_dp: "" };
+  const d = cfg.devices.find((x) => x.id === id) || { protocol: "", name: "", id: "", key: "", ip: "", version: "auto", switch_dp: "" };
   const f = $("#editor");
-  for (const k of ["name", "id", "key", "ip", "version", "switch_dp"]) f[k].value = d[k] ?? "";
+  // "Choose…" is only offered while nothing is chosen; an unknown protocol
+  // (from a newer version's share code) is listed so it isn't lost on Save.
+  const opts = [...PROTOCOLS];
+  if (d.protocol && !opts.some(([v]) => v === d.protocol)) opts.push([d.protocol, `${d.protocol} (not supported)`]);
+  f.protocol.innerHTML = (d.protocol ? "" : `<option value="" disabled>Choose…</option>`) +
+    opts.map(([v, n]) => `<option value="${esc(v)}">${esc(n)}</option>`).join("");
+  for (const k of ["protocol", "name", "id", "key", "ip", "version", "switch_dp"]) f[k].value = d[k] ?? "";
+  if (!d.protocol) f.protocol.selectedIndex = 0;
+  showProtocolFields();
   f.key.type = "password";
-  $("#editor .sub").textContent = id ? "EDIT DEVICE" : "NEW DEVICE";
+  $("#editor-title").textContent = id ? "Edit device" : "New device";
   $("#ed-remove").hidden = !id;
-  f.hidden = false;
-  f.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  $("#editor-modal").hidden = false;
   (id ? f.name : f.id).focus();
+}
+
+// Show only the fields that belong to the chosen protocol.
+function showProtocolFields() {
+  const p = $("#editor").protocol.value;
+  $$("#editor [data-only]").forEach((el) => (el.hidden = el.dataset.only !== p));
+  $("#editor-hint").hidden = !!p;
 }
 
 function closeEditor() {
   editingId = null;
-  $("#editor").hidden = true;
+  $("#editor-modal").hidden = true;
 }
 
 async function saveEditor(ev) {
   ev.preventDefault();
   const f = $("#editor");
+  if (!f.protocol.value) { toast("Choose the device's protocol first", true); return; }
   const device = {
-    name: f.name.value, id: f.id.value, key: f.key.value, ip: f.ip.value,
+    protocol: f.protocol.value, name: f.name.value, id: f.id.value, key: f.key.value, ip: f.ip.value,
     version: f.version.value, switch_dp: f.switch_dp.value,
   };
   try {
@@ -334,7 +361,7 @@ async function saveEditor(ev) {
     closeEditor();
     renderAll();
     toast("Device saved");
-    if (device.ip.trim() && device.key.trim()) refreshOne(device.id.trim());
+    if (device.ip.trim() && (device.protocol !== "tuya" || device.key.trim())) refreshOne(device.id.trim());
   } catch (e) {
     toast(errText(e), true);
   }
@@ -343,10 +370,11 @@ async function saveEditor(ev) {
 async function removeEditing() {
   const d = cfg.devices.find((x) => x.id === editingId);
   if (!d) return;
-  if (!(await confirmBox("Remove device?", `"${label(d)}" will be removed from this app. The plug itself is not changed.`, "Remove"))) return;
+  if (!(await confirmBox("Remove device?", `"${label(d)}" will be removed from this app. The device itself is not changed.`, "Remove"))) return;
   cfg = await invoke("remove_device", { id: d.id });
   delete status[d.id];
   closeEditor();
+  if (!cfg.devices.length) setEditMode(false);
   renderAll();
 }
 
@@ -370,7 +398,7 @@ async function scanNetwork() {
               <span class="who">${f.id ? `<b>${esc(f.name || f.id)}</b>` : "Unknown Tuya device"}${f.version && f.version !== "auto" ? ` · v${esc(f.version)}` : ""}</span>
               ${f.id ? "" : `<button class="btn outline" data-add-ip="${esc(f.ip)}">Add</button>`}
             </div>`).join("")
-        : `<div class="r"><span class="who">No Tuya devices answered. Make sure this device is on the same Wi-Fi as your plugs.</span></div>`;
+        : `<div class="r"><span class="who">No Tuya devices answered. Make sure this device is on the same Wi-Fi as your smart devices.</span></div>`;
       toast(r.updated ? `Found ${r.found.length} device(s), updated ${r.updated}` : `Found ${r.found.length} device(s)`);
       scanning = false;
       lastScan = Date.now();
@@ -404,7 +432,8 @@ async function importCloud() {
       f.access_secret.value = "";
       renderAll();
       toast(`Imported: ${r.added} new, ${r.updated} updated. Now finding them on your network…`);
-      showPage("devices"); // the scan results show up there
+      showPage("home");
+      openAddSheet(); // the scan results show up there
       await scanNetwork();
     } catch (e) {
       toast(errText(e), true);
@@ -424,7 +453,7 @@ async function showShare() {
   try { s = await invoke("share_code"); }
   catch (e) { toast(errText(e), true); return; }
   $("#share-count").textContent = s.svg
-    ? `${s.count} device${s.count === 1 ? "" : "s"}. On your phone: Devices → Scan share code.`
+    ? `${s.count} device${s.count === 1 ? "" : "s"}. On your phone: About → ⚙ Settings → Share & import → Scan share code.`
     : `${s.count} devices is too many for one QR code. Copy the text code and paste it on the other device instead.`;
   $("#share-qr").innerHTML = s.svg.replace(/^<\?xml[^>]*>\s*/, "");
   $("#share-qr").hidden = !s.svg;
@@ -518,6 +547,9 @@ function renderSettings() {
   const every = $("#set-scan-interval").selectedOptions[0]?.textContent || "";
   $("#scan-summary").textContent = s.auto_scan ? `Every ${every}` : "Off";
   $("#set-dir").value = info.config_dir || "";
+  const f = $("#cloud-form");
+  if (s.cloud_region) f.region.value = s.cloud_region;
+  if (s.cloud_access_id && !f.access_id.value) f.access_id.value = s.cloud_access_id;
 }
 
 async function saveSettings(patch) {
@@ -549,6 +581,7 @@ async function renderConsole(force) {
   const lines = await invoke("get_logs");
   if (!force && lines.length === logCount) return;
   logCount = lines.length;
+  $("#dbg-log-count").textContent = `${lines.length} line${lines.length === 1 ? "" : "s"}`;
   const box = $("#console");
   const atBottom = box.scrollTop + box.clientHeight >= box.scrollHeight - 20;
   box.innerHTML = lines.length
@@ -557,9 +590,94 @@ async function renderConsole(force) {
   if (atBottom || force) box.scrollTop = box.scrollHeight;
 }
 
+const logText = (lines) => lines.map((l) => `${l.time} ${l.level.padEnd(5)} ${l.message}`).join("\n");
+
 async function copyLog() {
+  await copyText(logText(await invoke("get_logs")), "Log copied");
+}
+
+/* ================================================================ debug
+   A hidden tab, unlocked like Android's developer options: tap the icon on
+   About 7 times. The unlock is remembered for this install only. */
+
+const UNLOCK_TAPS = 7;
+let taps = 0;
+let tapTimer = null;
+const debugUnlocked = () => localStorage.getItem("debug-unlocked") === "1";
+
+function applyDebugTab() {
+  $("#tab-debug").hidden = !debugUnlocked();
+}
+
+function unlockTap() {
+  if (debugUnlocked()) { toast("Debug mode is already on"); return; }
+  taps++;
+  // Taps more than 3 s apart start the count over.
+  clearTimeout(tapTimer);
+  tapTimer = setTimeout(() => (taps = 0), 3000);
+  const left = UNLOCK_TAPS - taps;
+  if (left <= 0) {
+    taps = 0;
+    localStorage.setItem("debug-unlocked", "1");
+    applyDebugTab();
+    toast("Debug mode is on. The Debug tab is now in the menu.");
+  } else if (taps >= 3) {
+    toast(`You are ${left} tap${left === 1 ? "" : "s"} away from debug mode`);
+  }
+}
+
+function hideDebugTab() {
+  localStorage.removeItem("debug-unlocked");
+  applyDebugTab();
+  showPage("about");
+  toast("Debug tab hidden. Tap the icon 7 times to bring it back.");
+}
+
+// The config as it would be saved, with local keys masked unless asked for.
+function configForDebug(showKeys) {
+  const c = JSON.parse(JSON.stringify(cfg));
+  if (!showKeys) for (const d of c.devices) if (d.key) d.key = "•".repeat(d.key.length);
+  return c;
+}
+
+function debugApp() {
+  return {
+    Version: `v${info.version}`,
+    Platform: info.platform ? platformName() : "—",
+    "Config folder": info.config_dir || "—",
+    Devices: String(cfg.devices.length),
+    "Last refresh": lastRefresh ? lastRefresh.toLocaleTimeString() : "Never",
+    "Last scan": lastScan ? new Date(lastScan).toLocaleTimeString() : "Never",
+    "Scan running": scanning ? "Yes" : "No",
+    "Requests in flight": String(busy.size),
+    "Window size": `${innerWidth} × ${innerHeight}`,
+  };
+}
+
+function renderDebug() {
+  const st = cfg.devices.map((d) => ({ name: label(d), ...(status[d.id] || { id: d.id, note: "not checked yet" }) }));
+  // Only replace text that changed, so scrolling and selecting in it survive the 1.5 s updates.
+  const setText = (el, text) => { if (el.textContent !== text) el.textContent = text; };
+  setText($("#dbg-status"), JSON.stringify(st, null, 2));
+  const online = cfg.devices.filter((d) => status[d.id]?.online).length;
+  $("#dbg-status-sum").textContent = `${online} of ${cfg.devices.length} online`;
+  setText($("#dbg-config"), JSON.stringify(configForDebug($("#dbg-keys").checked), null, 2));
+  $("#dbg-app").innerHTML = Object.entries(debugApp())
+    .map(([k, v]) => `<div><span>${esc(k)}</span><span>${esc(v)}</span></div>`).join("");
+}
+
+// Everything above in one text block, for pasting into a bug report. Keys are always masked.
+async function copyDebugReport() {
   const lines = await invoke("get_logs");
-  await copyText(lines.map((l) => `${l.time} ${l.level.padEnd(5)} ${l.message}`).join("\n"), "Log copied");
+  const app = Object.entries(debugApp()).map(([k, v]) => `${k}: ${v}`).join("\n");
+  const st = cfg.devices.map((d) => ({ name: label(d), ...(status[d.id] || { id: d.id }) }));
+  const report = [
+    "## TheTimeVortex SmartHome debug report", app,
+    "## Device status", JSON.stringify(st, null, 2),
+    "## Config (local keys hidden)", JSON.stringify(configForDebug(false), null, 2),
+    "## Log", logText(lines),
+  ].join("\n\n");
+  await copyText(report, "Debug report copied");
 }
 
 /* ================================================================ about */
@@ -683,7 +801,6 @@ function renderAbout() {
 
 function renderAll() {
   renderHome();
-  renderDevices();
   renderSettings();
   renderAbout();
 }
@@ -704,29 +821,38 @@ function wire() {
     if (link) { e.preventDefault(); openUrl(link.dataset.url); }
   });
 
-  // Home
-  $("#plug-grid").addEventListener("click", (e) => {
+  // Home: normal mode switches devices; edit mode reorders or opens the editor.
+  $("#plug-grid").addEventListener("click", async (e) => {
+    if (editMode) {
+      const mv = e.target.closest("[data-move]");
+      if (mv) {
+        if (mv.disabled) return;
+        cfg = await invoke("move_device", { id: mv.dataset.id, delta: Number(mv.dataset.move) });
+        renderAll();
+        return;
+      }
+      const tile = e.target.closest("[data-tile]");
+      if (tile) openEditor(tile.dataset.tile);
+      return;
+    }
     const b = e.target.closest(".power");
     if (!b || b.disabled) return;
     const id = b.dataset.id;
     setPower(id, !(status[id]?.on === true));
   });
+  $("#btn-edit").onclick = () => setEditMode(!editMode);
   $("#btn-refresh").onclick = (e) => withSpinner(e.currentTarget, refreshAll);
+  $("#btn-add-sheet").onclick = openAddSheet;
+  $("#btn-empty-add").onclick = openAddSheet;
   $("#btn-all-on").onclick = () => setAll(true);
   $("#btn-all-off").onclick = () => setAll(false);
 
-  // Devices
-  $("#dev-list").addEventListener("click", async (e) => {
-    const ed = e.target.closest("[data-edit]");
-    if (ed) return openEditor(ed.dataset.edit);
-    const mv = e.target.closest("[data-move]");
-    if (mv) {
-      cfg = await invoke("move_device", { id: mv.dataset.id, delta: Number(mv.dataset.move) });
-      renderAll();
-    }
-  });
+  // Add devices sheet and editor
+  $("#add-close").onclick = closeAddSheet;
+  $("#add-modal").addEventListener("click", (e) => { if (e.target.id === "add-modal" && !scanning) closeAddSheet(); });
   $("#btn-add").onclick = () => openEditor("");
   $("#ed-cancel").onclick = closeEditor;
+  $("#editor").protocol.onchange = showProtocolFields;
   $("#ed-remove").onclick = removeEditing;
   $("#editor").addEventListener("submit", saveEditor);
   $("#key-eye").onclick = () => {
@@ -746,7 +872,10 @@ function wire() {
     const b = e.target.closest("[data-add-ip]");
     if (!b) return;
     openEditor("");
-    $("#editor").ip.value = b.dataset.addIp;
+    const f = $("#editor");
+    f.ip.value = b.dataset.addIp;
+    f.protocol.value = "tuya"; // the scan only finds Tuya devices so far
+    showProtocolFields();
   });
 
   // Settings: remember which collapsible cards are open (this install only).
@@ -771,9 +900,21 @@ function wire() {
   $("#set-scan-interval").onchange = (e) => saveSettings({ auto_scan_interval: Number(e.target.value) });
   $("#set-scanfail").onchange = (e) => saveSettings({ scan_on_failure: e.target.checked });
 
-  // Console
+  // Debug
+  $("#about-icon").addEventListener("click", unlockTap);
   $("#btn-clear-log").onclick = async () => { await invoke("clear_logs"); renderConsole(true); };
   $("#btn-copy-log").onclick = copyLog;
+  $("#dbg-keys").onchange = renderDebug;
+  $("#btn-dbg-refresh").onclick = (e) => withSpinner(e.currentTarget, refreshAll);
+  $("#btn-dbg-scan").onclick = (e) => {
+    if (scanning) { toast("A network scan is already running"); return; }
+    withSpinner(e.currentTarget, async () => {
+      const r = await backgroundScan();
+      if (r) toast(`Scan found ${r.found.length} device(s), updated ${r.updated}. Details are in the console.`);
+    });
+  };
+  $("#btn-dbg-hide").onclick = hideDebugTab;
+  $("#btn-dbg-report").onclick = copyDebugReport;
 
   // About
   $("#btn-github").onclick = () => openUrl(`https://github.com/${info.repo}`);
@@ -802,6 +943,7 @@ function wire() {
 
 async function init() {
   wire();
+  applyDebugTab();
   try {
     [cfg, info] = await Promise.all([invoke("get_config"), invoke("app_info")]);
   } catch (e) {
@@ -826,9 +968,9 @@ function demoInvoke(cmd, args = {}) {
   const D = (demoInvoke.state ??= {
     cfg: {
       devices: [
-        { id: "eb1a2b3c4d5e6f7a8b9c0d", name: "Desk Lamp", key: "abcdefghijklmnop", ip: "10.0.0.57", version: "3.3", switch_dp: "" },
-        { id: "eb9f8e7d6c5b4a3f2e1d0c", name: "Space Heater", key: "abcdefghijklmnop", ip: "10.0.0.59", version: "3.4", switch_dp: "" },
-        { id: "ebffeeddccbbaa99887766", name: "Fish Tank", key: "", ip: "", version: "auto", switch_dp: "" },
+        { id: "eb1a2b3c4d5e6f7a8b9c0d", name: "Desk Lamp", protocol: "tuya", key: "abcdefghijklmnop", ip: "10.0.0.57", version: "3.3", switch_dp: "" },
+        { id: "eb9f8e7d6c5b4a3f2e1d0c", name: "Space Heater", protocol: "tuya", key: "abcdefghijklmnop", ip: "10.0.0.59", version: "3.4", switch_dp: "" },
+        { id: "ebffeeddccbbaa99887766", name: "Fish Tank", protocol: "", key: "", ip: "", version: "auto", switch_dp: "" },
       ],
       settings: { theme: "amethyst", refresh_interval: 30, refresh_on_launch: true, confirm_all_off: true, show_details: true, check_updates_on_launch: false, update_prerelease: false, auto_scan: false, auto_scan_interval: 60, scan_on_failure: true, cloud_region: "us", cloud_access_id: "" },
     },
@@ -836,14 +978,15 @@ function demoInvoke(cmd, args = {}) {
     logs: [
       { time: "12:04:28", level: "INFO", message: "TheTimeVortex SmartHome v0.1.0 started (demo mode)" },
       { time: "12:04:29", level: "INFO", message: "Loaded 3 device(s)" },
-      { time: "12:04:31", level: "WARN", message: "Fish Tank: No IP address yet. Use Scan network on the Devices tab." },
+      { time: "12:04:31", level: "WARN", message: "Fish Tank: No IP address yet. Use ＋ → Scan network on Home." },
     ],
   });
   const clone = (x) => JSON.parse(JSON.stringify(x));
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   const st = (id) => {
     const d = D.cfg.devices.find((x) => x.id === id);
-    if (!d || !d.ip || !d.key) return { id, online: false, error: "No IP address yet. Use Scan network on the Devices tab." };
+    if (d && !d.protocol) return { id, online: false, error: "Choose this device's protocol: ✎ on Home, then tap the device." };
+    if (!d || !d.ip || !d.key) return { id, online: false, error: "No IP address yet. Use ＋ → Scan network on Home." };
     const on = !!D.on[id];
     return { id, online: true, on, switch_dp: "1", version: d.version === "auto" ? "3.3" : d.version, power: id.startsWith("eb9") && on ? 1480.5 : null };
   };
@@ -895,7 +1038,7 @@ function demoInvoke(cmd, args = {}) {
         const o = devs.find((d) => d.id === n.id);
         if (!o) { devs.push(n); r.added++; continue; }
         const before = JSON.stringify(o);
-        for (const k of ["name", "key", "ip", "switch_dp"]) if (n[k]) o[k] = n[k];
+        for (const k of ["name", "protocol", "key", "ip", "switch_dp"]) if (n[k]) o[k] = n[k];
         if (n.version && n.version !== "auto") o.version = n.version;
         JSON.stringify(o) === before ? r.unchanged++ : r.updated++;
       }

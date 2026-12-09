@@ -3,19 +3,28 @@
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
+/// The local protocols the app can talk. A device's `protocol` is one of these,
+/// or empty when nobody has chosen it yet. There is deliberately no default.
+pub const PROTOCOL_TUYA: &str = "tuya";
+pub const PROTOCOLS: [&str; 1] = [PROTOCOL_TUYA];
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Device {
-    /// Tuya device id ("Virtual ID" in Smart Life).
+    /// The device's own ID (for Tuya: the "Virtual ID" in Smart Life).
     pub id: String,
     pub name: String,
-    /// 16-character local key used to encrypt local traffic.
-    pub key: String,
+    /// How to talk to it: one of `PROTOCOLS`, or empty = not chosen yet.
+    /// Kept as text, not an enum, so a config or share code from a newer
+    /// version with a protocol this one doesn't know still loads.
+    pub protocol: String,
     /// LAN IP address. Empty until found.
     pub ip: String,
-    /// "auto", "3.3", "3.4" or "3.5".
+    /// Tuya only: 16-character local key used to encrypt local traffic.
+    pub key: String,
+    /// Tuya only: "auto", "3.3", "3.4" or "3.5".
     pub version: String,
-    /// Data point that switches the outlet. Empty = detect automatically.
+    /// Tuya only: data point that switches the outlet. Empty = detect automatically.
     pub switch_dp: String,
 }
 
@@ -24,11 +33,39 @@ impl Default for Device {
         Self {
             id: String::new(),
             name: String::new(),
-            key: String::new(),
+            protocol: String::new(),
             ip: String::new(),
+            key: String::new(),
             version: "auto".into(),
             switch_dp: String::new(),
         }
+    }
+}
+
+impl Device {
+    /// Fill in an empty `protocol` when the device's other fields prove which
+    /// one it uses. Only Tuya has a local key, protocol version or switch data
+    /// point, so any of those means Tuya. With no evidence it stays empty, and
+    /// the user picks it. Returns true if it changed.
+    ///
+    /// Configs and share codes from before 0.3.0 have no `protocol` field;
+    /// every device in them was Tuya and has a key, so they come out as Tuya.
+    pub fn infer_protocol(&mut self) -> bool {
+        self.protocol = self.protocol.trim().to_lowercase();
+        if !self.protocol.is_empty() {
+            return false;
+        }
+        let tuya = !self.key.trim().is_empty()
+            || !self.switch_dp.trim().is_empty()
+            || !matches!(self.version.trim(), "" | "auto");
+        if tuya {
+            self.protocol = PROTOCOL_TUYA.into();
+        }
+        tuya
+    }
+
+    pub fn is_tuya(&self) -> bool {
+        self.protocol == PROTOCOL_TUYA
     }
 }
 
@@ -89,8 +126,18 @@ impl Config {
     pub fn load(dir: &Path) -> Config {
         let path = Self::path(dir);
         match std::fs::read_to_string(&path) {
-            Ok(text) => match serde_json::from_str(&text) {
-                Ok(cfg) => cfg,
+            Ok(text) => match serde_json::from_str::<Config>(&text) {
+                Ok(mut cfg) => {
+                    // Older configs have no protocol field: fill it in where it's provable.
+                    let filled = cfg.devices.iter_mut().map(Device::infer_protocol).filter(|&changed| changed).count();
+                    if filled > 0 {
+                        crate::info!("Set the protocol of {filled} older device(s) to Tuya");
+                        if let Err(e) = cfg.save(dir) {
+                            crate::warn!("Couldn't save the updated config: {e}");
+                        }
+                    }
+                    cfg
+                }
                 Err(e) => {
                     crate::warn!("Config file is invalid ({e}); starting fresh");
                     let _ = std::fs::rename(&path, dir.join("config.invalid.json"));

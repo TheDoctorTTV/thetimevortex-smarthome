@@ -80,7 +80,11 @@ main { flex: 1; min-width: 0; padding: 34px 48px 40px; }
    corner. The empty first column balances the last so the title stays centered. */
 .section-head { display: grid; grid-template-columns: 1fr auto 1fr; align-items: start; gap: 12px; margin-bottom: 24px; }
 .section-head .title { grid-column: 2; display: flex; flex-direction: column; align-items: center; text-align: center; }
-.section-head .head-end { grid-column: 3; justify-self: end; display: flex; gap: 10px; }
+.section-head .head-start { grid-column: 1; grid-row: 1; justify-self: start; display: flex; gap: 10px; }
+.section-head .head-end { grid-column: 3; grid-row: 1; justify-self: end; display: flex; gap: 10px; }
+.section-head .title { grid-row: 1; }
+/* About has no title, only the settings gear in the corner. */
+.section-head.about-head { margin-bottom: 0; }
 .section-head h2 { margin: 0; font-size: 28px; font-weight: 600; letter-spacing: .2px; }
 .section-head h2 + .status-pill { margin-top: 8px; }
 
@@ -96,6 +100,10 @@ main { flex: 1; min-width: 0; padding: 34px 48px 40px; }
 .icon-btn:hover { filter: brightness(1.2); }
 .icon-btn:active { transform: translateY(1px); }
 .icon-btn:disabled { opacity: .55; cursor: default; filter: none; }
+.icon-btn.active { background: var(--accent); }
+/* Edit button: pencil normally, check mark while editing. */
+#btn-edit .i-done, #btn-edit.active .i-edit { display: none; }
+#btn-edit.active .i-done { display: block; }
 .icon-btn svg { width: 20px; height: 20px; stroke: currentColor; fill: none; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
 .icon-btn .spin { width: 18px; height: 18px; border: 2px solid rgba(255,255,255,.35); border-top-color: #fff; border-radius: 50%; animation: rot .7s linear infinite; }
 .icon-btn .spin + svg { display: none; }
@@ -167,18 +175,40 @@ select option { background: var(--deep); }
 }
 
 /* ------------------------------------------------------------ home
-   Square-ish tiles in a grid: the summary tile first, then one tile per plug.
-   #plug-grid uses display:contents so its tiles join the same grid. */
-.tile-grid { display: grid; grid-template-columns: repeat(auto-fill, 200px); justify-content: center; gap: 16px; }
-.plug-grid { display: contents; }
+   The summary banner across the top, then one square-ish tile per device. */
+.banner {
+  display: flex; align-items: center; gap: 28px; padding: 16px 24px; margin-bottom: 18px;
+  border-radius: 22px; box-shadow: var(--shadow);
+  background: linear-gradient(110deg, color-mix(in srgb, var(--accent) 55%, var(--tile)), var(--accent2) 120%);
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
+}
+.ban-big { display: flex; align-items: baseline; gap: 8px; flex: none; }
+.ban-big span { font-size: 34px; font-weight: 700; line-height: 1; }
+.ban-big small { font-size: 13px; color: rgba(255,255,255,.75); }
+.ban-stats { display: flex; gap: 28px; margin-left: auto; font-size: 12.5px; min-width: 0; }
+.ban-stats div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.ban-stats span { color: rgba(255,255,255,.72); font-size: 11.5px; }
+.ban-stats b { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-.plug, .summary {
+.tile-grid { display: grid; grid-template-columns: repeat(auto-fill, 200px); justify-content: center; gap: 16px; }
+.edit-hint { text-align: center; color: var(--muted); font-size: 12.5px; margin: -4px 0 14px; }
+
+.plug {
   border-radius: 22px; padding: 16px 16px 16px 18px; min-height: 150px; min-width: 0;
   display: flex; flex-direction: column; box-shadow: var(--shadow);
-}
-.plug {
   background: var(--tile); border: 1px solid var(--line); transition: border-color .2s, background .2s;
 }
+/* Edit mode: dashed outline, the whole tile is a button. */
+.tile-grid.editing .plug { cursor: pointer; border: 1px dashed color-mix(in srgb, var(--accent) 75%, transparent); }
+.tile-grid.editing .plug:hover { background: color-mix(in srgb, var(--accent) 10%, var(--tile)); }
+.plug .order { display: flex; gap: 6px; }
+.plug .order button {
+  width: 32px; height: 32px; border-radius: 50%; border: 1px solid rgba(255,255,255,.3); background: transparent;
+  color: #fff; font-size: 18px; line-height: 1; cursor: pointer; display: grid; place-items: center; padding: 0 0 2px;
+}
+.plug .order button:hover:not(:disabled) { border-color: rgba(255,255,255,.7); }
+.plug .order button:disabled { opacity: .3; cursor: default; }
+.plug .warnline { font-size: 11px; color: var(--warn); margin-top: 5px; }
 .plug.on { border-color: color-mix(in srgb, var(--accent) 70%, transparent); background: color-mix(in srgb, var(--accent) 14%, var(--tile)); }
 .plug-top { display: flex; align-items: flex-start; justify-content: space-between; margin-bottom: auto; }
 .plug-icon {
@@ -206,45 +236,20 @@ select option { background: var(--deep); }
 .power:disabled { cursor: default; opacity: .5; }
 .power .spin { width: 18px; height: 18px; }
 
-/* summary tile — the accent-tinted card (Smart Life puts weather here) */
-.summary {
-  background: linear-gradient(155deg, color-mix(in srgb, var(--accent) 55%, var(--tile)), var(--accent2) 120%);
-  border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
-}
-.sum-top { margin-bottom: auto; }
-.sum-big span { font-size: 38px; font-weight: 700; line-height: 1; }
-.sum-big small { display: block; font-size: 12px; color: rgba(255,255,255,.75); margin-top: 4px; }
-.sum-rows { display: flex; flex-direction: column; gap: 3px; padding-top: 14px; font-size: 12px; }
-.sum-rows div { display: flex; justify-content: space-between; gap: 10px; }
-.sum-rows span { color: rgba(255,255,255,.72); }
-.sum-rows b { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-
 .empty { text-align: center; padding: 30px 0 10px; }
 .empty p { margin: 6px 0; }
 .empty .btn { margin-top: 14px; }
 .empty-icon { width: 56px; height: 56px; margin: 0 auto 10px; border-radius: 50%; background: var(--tile); display: grid; place-items: center; }
 .empty-icon svg { width: 26px; height: 26px; stroke: #fff; fill: none; stroke-width: 2.4; stroke-linecap: round; }
 
-/* ------------------------------------------------------------ devices */
-.dev-list { display: flex; flex-direction: column; gap: 10px; }
-.dev {
-  display: flex; align-items: center; gap: 12px; padding: 12px 14px 12px 18px; border-radius: 14px;
-  background: var(--tile); border: 1px solid var(--line);
-}
-.dev .txt { flex: 1; min-width: 0; }
-.dev .name { font-weight: 600; font-size: 14px; }
-.dev .meta { font-size: 11.5px; color: var(--muted); margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.dev .warnline { color: var(--warn); }
-.dev .btn { height: 28px; padding: 0 14px; font-size: 12px; }
-.dev .order { display: flex; flex-direction: column; gap: 2px; }
-.dev .order button { border: 0; background: none; cursor: pointer; color: var(--muted); font-size: 10px; padding: 1px 4px; }
-.dev .order button:hover { color: #fff; }
-.dev-empty { color: var(--muted); font-size: 13px; padding: 4px 0 2px; }
+/* ------------------------------------------------------------ sheets
+   Pop-ups opened from Home: Add devices (＋) and the device editor. */
+.modal-card.sheet { width: min(560px, 100%); max-height: calc(100vh - 40px); overflow: auto; }
+.modal-card.sheet > p { margin-bottom: 16px; }
+.editor h3 { margin-bottom: 16px; }
+.sheet-buttons .btn { flex: 1; justify-content: center; }
 
-.editor { margin-top: 16px; padding: 18px 20px 20px; border-radius: 16px; background: var(--deep); border: 1px solid var(--line); }
-.editor .sub { margin-top: 0; }
-
-.scan-results { margin-top: 14px; border-radius: 14px; background: var(--deep); padding: 6px 16px; font-size: 12.5px; }
+.scan-results { margin-top: 14px; border-radius: 14px; background: var(--deep); padding: 6px 16px; font-size: 12.5px; max-height: 300px; overflow: auto; }
 .scan-results .r { display: flex; gap: 14px; padding: 9px 0; border-bottom: 1px solid var(--line); align-items: center; }
 .scan-results .r:last-child { border-bottom: 0; }
 .scan-results .ip { font-family: ui-monospace, "JetBrains Mono", Consolas, monospace; min-width: 96px; }
@@ -321,13 +326,25 @@ html.scanning .app, html.scanning .modal { visibility: hidden; }
   color: rgba(255,255,255,.85); user-select: text; white-space: pre-wrap; word-break: break-word;
 }
 .console .t { color: var(--faint); }
+.card .console { background: var(--bg); }
+
+/* debug page: raw JSON dumps and the app info list */
+.dump {
+  background: var(--bg); border-radius: 12px; padding: 12px 16px; margin: 12px 0 0; max-height: 320px; overflow: auto;
+  font-family: ui-monospace, "JetBrains Mono", "Cascadia Mono", Consolas, monospace; font-size: 11.5px; line-height: 1.6;
+  color: rgba(255,255,255,.85); white-space: pre-wrap; word-break: break-word; user-select: text;
+}
+.card .info-card.dbg-info { margin: 4px 0 0; width: 100%; background: var(--bg); }
+.dbg-info div span:last-child { text-align: right; word-break: break-all; }
+/* the secret 7-tap target on About: no text selection or tap flash */
+#about-icon { user-select: none; -webkit-user-select: none; -webkit-user-drag: none; }
 .console .lv { display: inline-block; width: 52px; font-weight: 600; }
 .console .INFO { color: #7ee0a6; }
 .console .WARN { color: var(--warn); }
 .console .ERROR { color: var(--bad); }
 
 /* ------------------------------------------------------------ about */
-.about { text-align: center; padding-top: 34px; display: flex; flex-direction: column; align-items: center; }
+.about { text-align: center; padding-top: 0; display: flex; flex-direction: column; align-items: center; }
 .app-icon { width: 120px; height: 120px; object-fit: contain; }
 .about h2 { margin: 12px 0 6px; font-size: 22px; font-weight: 600; }
 .about p { margin: 0 0 12px; font-size: 13px; }
@@ -383,11 +400,16 @@ html.scanning .app, html.scanning .modal { visibility: hidden; }
   .nav-item.active .ni-icon { background: var(--accent); }
 
   .section-head h2 { font-size: 26px; }
+  .section-head .head-start, .section-head .head-end { gap: 8px; }
+  .icon-btn { width: 38px; height: 38px; }
   .tile-grid { grid-template-columns: repeat(2, 1fr); gap: 12px; }
   .card > summary { padding: 13px 16px; }
   .card-body { padding: 2px 16px 16px; }
-  .plug, .summary { min-height: 140px; padding: 14px; border-radius: 20px; }
-  .sum-big span { font-size: 32px; }
+  .plug { min-height: 140px; padding: 14px; border-radius: 20px; }
+  .banner { gap: 16px; padding: 14px 18px; border-radius: 20px; margin-bottom: 14px; }
+  .ban-big span { font-size: 30px; }
+  .ban-stats { gap: 18px; }
+  .plug .order button { width: 30px; height: 30px; }
   .theme-grid { grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); }
   .actions .btn { flex: 1; justify-content: center; }
   .console { height: 52vh; }
