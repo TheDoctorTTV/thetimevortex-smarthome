@@ -1,0 +1,528 @@
+#[macro_use]
+mod logger;
+mod cloud;
+mod config;
+mod scan;
+mod tuya;
+
+use config::{Config, Device, Settings};
+use serde::Serialize;
+use serde_json::{Map, Value};
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tauri::{Manager, State};
+
+/// GitHub repository used by "Check for updates" and the GitHub button.
+pub const REPO: &str = "TheDoctorTTV/smartplugs";
+
+struct AppState {
+    dir: PathBuf,
+    cfg: Mutex<Config>,
+    /// Tuya devices handle one connection at a time; serialize per IP.
+    locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+}
+
+impl AppState {
+    fn config(&self) -> Config {
+        self.cfg.lock().unwrap().clone()
+    }
+
+    fn update<F: FnOnce(&mut Config)>(&self, f: F) -> Result<Config, String> {
+        let mut cfg = self.cfg.lock().unwrap();
+        f(&mut cfg);
+        cfg.save(&self.dir)?;
+        Ok(cfg.clone())
+    }
+
+    fn device_lock(&self, ip: &str) -> Arc<tokio::sync::Mutex<()>> {
+        self.locks
+            .lock()
+            .unwrap()
+            .entry(ip.to_string())
+            .or_default()
+            .clone()
+    }
+}
+
+#[derive(Serialize)]
+struct DeviceStatus {
+    id: String,
+    online: bool,
+    on: Option<bool>,
+    switch_dp: Option<String>,
+    version: Option<String>,
+    /// Watts, for plugs with energy monitoring.
+    power: Option<f64>,
+    error: Option<String>,
+}
+
+impl DeviceStatus {
+    fn failed(id: &str, error: String) -> Self {
+        DeviceStatus {
+            id: id.to_string(),
+            online: false,
+            on: None,
+            switch_dp: None,
+            version: None,
+            power: None,
+            error: Some(error),
+        }
+    }
+}
+
+/// Which data point turns the outlet on/off.
+fn pick_switch_dp(configured: &str, dps: &Map<String, Value>) -> Option<String> {
+    if !configured.trim().is_empty() {
+        return Some(configured.trim().to_string());
+    }
+    for k in ["1", "20"] {
+        if dps.get(k).is_some_and(Value::is_boolean) {
+            return Some(k.to_string());
+        }
+    }
+    dps.iter()
+        .filter(|(_, v)| v.is_boolean())
+        .map(|(k, _)| k.clone())
+        .min_by_key(|k| k.parse::<u32>().unwrap_or(u32::MAX))
+}
+
+/// Typical Tuya energy-monitoring plugs: 18 = current (mA), 19 = power (0.1 W).
+fn power_watts(dps: &Map<String, Value>) -> Option<f64> {
+    dps.get("18")?.as_f64()?;
+    Some(dps.get("19")?.as_f64()? / 10.0)
+}
+
+/// Query a device, optionally switching it on/off first.
+async fn talk(state: &AppState, id: &str, set: Option<bool>) -> DeviceStatus {
+    let Some(dev) = state.config().devices.into_iter().find(|d| d.id == id) else {
+        return DeviceStatus::failed(id, "Unknown device".into());
+    };
+    let label = if dev.name.is_empty() { dev.id.clone() } else { dev.name.clone() };
+    if dev.ip.trim().is_empty() {
+        return DeviceStatus::failed(id, "No IP address yet. Use Scan network on the Devices tab.".into());
+    }
+    let key = match tuya::parse_key(&dev.key) {
+        Ok(k) => k,
+        Err(e) => return DeviceStatus::failed(id, e),
+    };
+
+    let lock = state.device_lock(dev.ip.trim());
+    let _guard = lock.lock().await;
+
+    let result = async {
+        let preferred = tuya::Version::parse(&dev.version);
+        let (mut session, mut dps) =
+            tuya::connect(dev.ip.trim(), &dev.id, key, preferred, Duration::from_secs(8)).await?;
+        let dp = pick_switch_dp(&dev.switch_dp, &dps);
+        if let Some(on) = set {
+            let dp = dp.clone().ok_or("This device has no on/off switch data point")?;
+            let mut change = Map::new();
+            change.insert(dp, Value::Bool(on));
+            let reply = session.set(change).await?;
+            dps.extend(reply);
+        }
+        Ok::<_, String>((session.version(), dps, dp))
+    }
+    .await;
+
+    match result {
+        Ok((ver, dps, dp)) => {
+            if dev.version != ver.as_str() {
+                info!("{label}: detected protocol version {}", ver.as_str());
+                let _ = state.update(|c| {
+                    if let Some(d) = c.devices.iter_mut().find(|d| d.id == dev.id) {
+                        d.version = ver.as_str().to_string();
+                    }
+                });
+            }
+            let on = dp.as_ref().and_then(|k| dps.get(k)).and_then(Value::as_bool);
+            if let Some(want) = set {
+                info!("{label} turned {}", if want { "on" } else { "off" });
+            }
+            DeviceStatus {
+                id: id.to_string(),
+                online: true,
+                on,
+                switch_dp: dp,
+                version: Some(ver.as_str().to_string()),
+                power: power_watts(&dps),
+                error: None,
+            }
+        }
+        Err(e) => {
+            warn!("{label}: {e}");
+            DeviceStatus::failed(id, e)
+        }
+    }
+}
+
+// ------------------------------------------------------------- commands
+
+#[tauri::command]
+fn get_config(state: State<'_, AppState>) -> Config {
+    state.config()
+}
+
+#[tauri::command]
+fn save_settings(state: State<'_, AppState>, settings: Settings) -> Result<Config, String> {
+    state.update(|c| c.settings = settings)
+}
+
+#[tauri::command]
+fn save_device(state: State<'_, AppState>, device: Device, original_id: Option<String>) -> Result<Config, String> {
+    let mut device = device;
+    device.id = device.id.trim().to_string();
+    device.key = device.key.trim().to_string();
+    device.ip = device.ip.trim().to_string();
+    device.name = device.name.trim().to_string();
+    if device.id.is_empty() {
+        return Err("Device ID is required".into());
+    }
+    if !device.key.is_empty() {
+        tuya::parse_key(&device.key)?;
+    }
+    if device.version.is_empty() {
+        device.version = "auto".into();
+    }
+    let original = original_id.unwrap_or_else(|| device.id.clone());
+    let cfg = state.config();
+    if device.id != original && cfg.devices.iter().any(|d| d.id == device.id) {
+        return Err("Another device already uses that ID".into());
+    }
+    info!("Saved device {}", if device.name.is_empty() { &device.id } else { &device.name });
+    state.update(|c| match c.devices.iter_mut().find(|d| d.id == original) {
+        Some(d) => *d = device,
+        None => c.devices.push(device),
+    })
+}
+
+#[tauri::command]
+fn remove_device(state: State<'_, AppState>, id: String) -> Result<Config, String> {
+    info!("Removed device {id}");
+    state.update(|c| c.devices.retain(|d| d.id != id))
+}
+
+#[tauri::command]
+fn move_device(state: State<'_, AppState>, id: String, delta: i32) -> Result<Config, String> {
+    state.update(|c| {
+        if let Some(i) = c.devices.iter().position(|d| d.id == id) {
+            let j = (i as i32 + delta).clamp(0, c.devices.len() as i32 - 1) as usize;
+            let d = c.devices.remove(i);
+            c.devices.insert(j, d);
+        }
+    })
+}
+
+#[tauri::command]
+async fn device_status(state: State<'_, AppState>, id: String) -> Result<DeviceStatus, String> {
+    Ok(talk(&state, &id, None).await)
+}
+
+#[tauri::command]
+async fn set_power(state: State<'_, AppState>, id: String, on: bool) -> Result<DeviceStatus, String> {
+    Ok(talk(&state, &id, Some(on)).await)
+}
+
+#[derive(Serialize)]
+struct Found {
+    ip: String,
+    id: Option<String>,
+    name: Option<String>,
+    version: Option<String>,
+}
+
+#[derive(Serialize)]
+struct ScanResult {
+    found: Vec<Found>,
+    updated: usize,
+    config: Config,
+}
+
+#[tauri::command]
+async fn scan_network(state: State<'_, AppState>) -> Result<ScanResult, String> {
+    info!("Scanning the network for Tuya devices…");
+    let (bcast, open_ips) = tokio::join!(
+        scan::listen_broadcasts(Duration::from_secs(6)),
+        scan::sweep_tuya_port()
+    );
+    info!(
+        "Heard {} discovery broadcast(s); {} address(es) have port {} open",
+        bcast.len(),
+        open_ips.len(),
+        tuya::PORT
+    );
+
+    let mut devices = state.config().devices;
+    let mut updated = 0usize;
+    let mut ip_owner: HashMap<String, String> = HashMap::new();
+
+    // 1. Broadcasts name the device id directly.
+    for (id, b) in &bcast {
+        ip_owner.insert(b.ip.clone(), id.clone());
+        if let Some(d) = devices.iter_mut().find(|d| &d.id == id) {
+            if d.ip != b.ip {
+                d.ip = b.ip.clone();
+                updated += 1;
+            }
+            if tuya::Version::parse(&b.version).is_some() && d.version == "auto" {
+                d.version = b.version.clone();
+            }
+        }
+    }
+
+    // 2. Devices with a missing or dead IP: try their key on unclaimed open IPs.
+    let open: HashSet<&String> = open_ips.iter().collect();
+    for d in &devices {
+        if open.contains(&d.ip) && !ip_owner.contains_key(&d.ip) {
+            ip_owner.insert(d.ip.clone(), d.id.clone());
+        }
+    }
+    let needing: Vec<Device> = devices
+        .iter()
+        .filter(|d| !ip_owner.values().any(|id| id == &d.id))
+        .filter(|d| tuya::parse_key(&d.key).is_ok())
+        .cloned()
+        .collect();
+    let candidates: Vec<String> = open_ips
+        .iter()
+        .filter(|ip| !ip_owner.contains_key(*ip))
+        .cloned()
+        .collect();
+
+    if !needing.is_empty() && !candidates.is_empty() {
+        info!(
+            "Matching {} device(s) against {} unidentified address(es)",
+            needing.len(),
+            candidates.len()
+        );
+        // One task per IP (devices accept one connection at a time).
+        let mut tasks = Vec::new();
+        for ip in candidates.clone() {
+            let needing = needing.clone();
+            tasks.push(tokio::spawn(async move {
+                for d in needing {
+                    let key = match tuya::parse_key(&d.key) {
+                        Ok(k) => k,
+                        Err(_) => continue,
+                    };
+                    let pref = tuya::Version::parse(&d.version);
+                    if let Ok((s, _)) = tuya::connect(&ip, &d.id, key, pref, Duration::from_secs(4)).await {
+                        return Some((ip, d.id, s.version()));
+                    }
+                }
+                None
+            }));
+        }
+        for t in tasks {
+            if let Ok(Some((ip, id, ver))) = t.await {
+                if ip_owner.values().any(|v| v == &id) {
+                    continue;
+                }
+                ip_owner.insert(ip.clone(), id.clone());
+                if let Some(d) = devices.iter_mut().find(|d| d.id == id) {
+                    d.ip = ip;
+                    d.version = ver.as_str().to_string();
+                    updated += 1;
+                }
+            }
+        }
+    }
+
+    // Report everything that looks like a Tuya device.
+    let mut all_ips: Vec<String> = open_ips.clone();
+    for b in bcast.values() {
+        if !all_ips.contains(&b.ip) {
+            all_ips.push(b.ip.clone());
+        }
+    }
+    all_ips.sort_by_key(|ip| ip.parse::<std::net::Ipv4Addr>().map(u32::from).unwrap_or(0));
+    let found = all_ips
+        .into_iter()
+        .map(|ip| {
+            let id = ip_owner.get(&ip).cloned();
+            let dev = id.as_ref().and_then(|id| devices.iter().find(|d| &d.id == id));
+            let version = id
+                .as_ref()
+                .and_then(|id| bcast.get(id))
+                .map(|b| b.version.clone())
+                .or_else(|| dev.map(|d| d.version.clone()));
+            Found {
+                name: dev.map(|d| d.name.clone()),
+                id,
+                version,
+                ip,
+            }
+        })
+        .collect::<Vec<_>>();
+
+    let config = state.update(|c| {
+        for d in &devices {
+            if let Some(cd) = c.devices.iter_mut().find(|x| x.id == d.id) {
+                cd.ip = d.ip.clone();
+                cd.version = d.version.clone();
+            }
+        }
+    })?;
+    info!("Scan finished: {} device(s) found, {} updated", found.len(), updated);
+    Ok(ScanResult { found, updated, config })
+}
+
+#[derive(Serialize)]
+struct ImportResult {
+    added: usize,
+    updated: usize,
+    config: Config,
+}
+
+#[tauri::command]
+async fn cloud_import(
+    state: State<'_, AppState>,
+    region: String,
+    access_id: String,
+    access_secret: String,
+    device_id: String,
+) -> Result<ImportResult, String> {
+    info!("Importing devices from the Tuya cloud ({region})…");
+    let list = cloud::fetch_devices(&region, &access_id, &access_secret, &device_id)
+        .await
+        .map_err(|e| {
+            error!("Cloud import failed: {e}");
+            e
+        })?;
+    let (mut added, mut updated) = (0, 0);
+    let config = state.update(|c| {
+        c.settings.cloud_region = region.clone();
+        c.settings.cloud_access_id = access_id.trim().to_string();
+        for cd in &list {
+            match c.devices.iter_mut().find(|d| d.id == cd.id) {
+                Some(d) => {
+                    if d.key != cd.key || d.name.is_empty() {
+                        d.key = cd.key.clone();
+                        if d.name.is_empty() {
+                            d.name = cd.name.clone();
+                        }
+                        updated += 1;
+                    }
+                }
+                None => {
+                    c.devices.push(Device {
+                        id: cd.id.clone(),
+                        name: cd.name.clone(),
+                        key: cd.key.clone(),
+                        ..Device::default()
+                    });
+                    added += 1;
+                }
+            }
+        }
+    })?;
+    info!("Cloud import: {} device(s) on the account, {added} added, {updated} updated", list.len());
+    Ok(ImportResult { added, updated, config })
+}
+
+#[tauri::command]
+fn get_logs() -> Vec<logger::LogLine> {
+    logger::snapshot()
+}
+
+#[tauri::command]
+fn clear_logs() {
+    logger::clear();
+}
+
+#[derive(Serialize)]
+struct UpdateInfo {
+    current: String,
+    latest: String,
+    newer: bool,
+    url: String,
+}
+
+fn version_tuple(v: &str) -> Vec<u64> {
+    v.trim()
+        .trim_start_matches(['v', 'V'])
+        .split(['.', '-'])
+        .map(|p| p.parse().unwrap_or(0))
+        .collect()
+}
+
+#[tauri::command]
+async fn check_updates() -> Result<UpdateInfo, String> {
+    let current = env!("CARGO_PKG_VERSION").to_string();
+    let http = reqwest::Client::builder()
+        .timeout(Duration::from_secs(10))
+        .user_agent(concat!("Switchboard/", env!("CARGO_PKG_VERSION")))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let resp = http
+        .get(format!("https://api.github.com/repos/{REPO}/releases/latest"))
+        .send()
+        .await
+        .map_err(|e| format!("Couldn't reach GitHub: {e}"))?;
+    if resp.status() == reqwest::StatusCode::NOT_FOUND {
+        info!("Update check: no releases published yet");
+        return Ok(UpdateInfo {
+            latest: current.clone(),
+            current,
+            newer: false,
+            url: format!("https://github.com/{REPO}/releases"),
+        });
+    }
+    let body: Value = resp.json().await.map_err(|e| e.to_string())?;
+    let latest = body.get("tag_name").and_then(Value::as_str).unwrap_or("").to_string();
+    let url = body
+        .get("html_url")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("https://github.com/{REPO}/releases"));
+    let newer = version_tuple(&latest) > version_tuple(&current);
+    info!("Update check: latest release is {latest}{}", if newer { " (update available)" } else { "" });
+    Ok(UpdateInfo { current, latest, newer, url })
+}
+
+#[tauri::command]
+fn app_info(state: State<'_, AppState>) -> Value {
+    serde_json::json!({
+        "version": env!("CARGO_PKG_VERSION"),
+        "repo": REPO,
+        "config_dir": state.dir.display().to_string(),
+        "platform": std::env::consts::OS,
+    })
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
+        .setup(|app| {
+            let dir = app.path().app_config_dir()?;
+            let cfg = Config::load(&dir);
+            info!("Switchboard v{} started", env!("CARGO_PKG_VERSION"));
+            info!("Loaded {} device(s)", cfg.devices.len());
+            app.manage(AppState {
+                dir,
+                cfg: Mutex::new(cfg),
+                locks: Mutex::new(HashMap::new()),
+            });
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            get_config,
+            save_settings,
+            save_device,
+            remove_device,
+            move_device,
+            device_status,
+            set_power,
+            scan_network,
+            cloud_import,
+            get_logs,
+            clear_logs,
+            check_updates,
+            app_info,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running Switchboard");
+}

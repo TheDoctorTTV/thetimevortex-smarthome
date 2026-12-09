@@ -1,0 +1,582 @@
+"use strict";
+
+/* ================================================================ backend */
+
+const TAURI = window.__TAURI__;
+const invoke = TAURI ? TAURI.core.invoke : demoInvoke;
+const openUrl = (url) =>
+  TAURI ? invoke("plugin:opener|open_url", { url }).catch(() => {}) : window.open(url, "_blank");
+
+const THEMES = [
+  ["amethyst", "Amethyst"], ["cobalt", "Cobalt"], ["ruby", "Ruby"], ["graphite", "Graphite"],
+  ["evergreen", "Evergreen"], ["lagoon", "Lagoon"], ["amber", "Amber"], ["rose", "Rose"],
+  ["ember", "Ember"], ["midnight", "Midnight"],
+];
+
+const POWER_SVG =
+  '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v8"/><path d="M7.05 6.05a7 7 0 1 0 9.9 0"/></svg>';
+// US outlet face (two slots + ground), shown in the round badge on each plug tile.
+const OUTLET_SVG =
+  '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 7v4.5M15.5 7v4.5"/><path d="M10.5 16.5a1.5 1.5 0 0 1 3 0V18h-3z" class="fill"/></svg>';
+
+/* ================================================================ state */
+
+let cfg = { devices: [], settings: {} };
+let info = { version: "0.1.0", repo: "", config_dir: "", platform: "" };
+const status = {};          // id -> DeviceStatus
+const busy = new Set();     // ids with a request in flight
+let lastRefresh = null;
+let refreshTimer = null;
+let consoleTimer = null;
+let editingId = null;       // null = closed, "" = new device, else original id
+
+const $ = (s, root = document) => root.querySelector(s);
+const $$ = (s, root = document) => [...root.querySelectorAll(s)];
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const label = (d) => d.name || d.id;
+
+/* ================================================================ helpers */
+
+let toastTimer;
+function toast(msg, bad = false) {
+  const t = $("#toast");
+  t.textContent = msg;
+  t.classList.toggle("bad", bad);
+  t.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove("show"), bad ? 5000 : 2600);
+}
+
+function confirmBox(title, text, yes = "OK") {
+  return new Promise((resolve) => {
+    $("#modal-title").textContent = title;
+    $("#modal-text").textContent = text;
+    $("#modal-yes").textContent = yes;
+    $("#modal").hidden = false;
+    const done = (v) => { $("#modal").hidden = true; resolve(v); };
+    $("#modal-yes").onclick = () => done(true);
+    $("#modal-no").onclick = () => done(false);
+  });
+}
+
+async function withSpinner(btn, fn) {
+  const html = btn.innerHTML;
+  btn.disabled = true;
+  btn.innerHTML = `<span class="spin"></span>${html}`;
+  try { return await fn(); }
+  finally { btn.disabled = false; btn.innerHTML = html; }
+}
+
+function ago(date) {
+  if (!date) return "Never";
+  const s = Math.round((Date.now() - date) / 1000);
+  if (s < 10) return "Just now";
+  if (s < 60) return `${s} seconds ago`;
+  const m = Math.round(s / 60);
+  return m === 1 ? "1 minute ago" : m < 60 ? `${m} minutes ago` : date.toLocaleTimeString();
+}
+
+/* ================================================================ navigation */
+
+function showPage(name) {
+  $$(".tabs .nav-item").forEach((b) => b.classList.toggle("active", b.dataset.page === name));
+  $$(".page").forEach((p) => p.classList.toggle("active", p.id === `page-${name}`));
+  clearInterval(consoleTimer);
+  if (name === "console") {
+    renderConsole(true);
+    consoleTimer = setInterval(() => renderConsole(false), 1500);
+  }
+  window.scrollTo({ top: 0 });
+}
+
+/* ================================================================ home */
+
+function renderHome() {
+  const devs = cfg.devices;
+  $("#home-empty").hidden = devs.length > 0;
+  $("#tiles").hidden = devs.length === 0;
+  $("#home-actions").hidden = devs.length === 0;
+  const details = cfg.settings.show_details;
+
+  $("#plug-grid").innerHTML = devs.map((d) => {
+    const st = status[d.id];
+    const isBusy = busy.has(d.id);
+    const on = st?.on === true;
+    const offline = st && !st.online;
+    let state;
+    if (!st) state = isBusy ? "Checking…" : "Unknown";
+    else if (offline) state = "Offline";
+    else state = on ? "<b>On</b>" : "Off";
+    if (st?.online && st.power != null) state += ` · ${st.power.toFixed(1)} W`;
+    const meta = details ? [d.ip || "no IP", st?.version ? `v${st.version}` : d.version !== "auto" ? `v${d.version}` : null].filter(Boolean).join(" · ") : "";
+    return `
+      <div class="plug ${on ? "on" : ""} ${offline ? "offline" : ""}">
+        <div class="plug-top">
+          <div class="plug-icon">${OUTLET_SVG}</div>
+          <button class="power ${on ? "on" : ""}" data-id="${esc(d.id)}" ${isBusy ? "disabled" : ""}
+            title="${on ? "Turn off" : "Turn on"}">${isBusy ? '<span class="spin"></span>' : POWER_SVG}</button>
+        </div>
+        <div class="txt">
+          <div class="name" title="${esc(label(d))}">${esc(label(d))}</div>
+          <div class="state">${state}</div>
+          ${meta ? `<div class="meta">${esc(meta)}</div>` : ""}
+          ${offline && st.error ? `<div class="err" title="${esc(st.error)}">${esc(st.error)}</div>` : ""}
+        </div>
+      </div>`;
+  }).join("");
+
+  // Summary
+  const known = devs.filter((d) => status[d.id]);
+  const online = known.filter((d) => status[d.id].online).length;
+  const onCount = known.filter((d) => status[d.id].on === true).length;
+  const watts = known.reduce((sum, d) => sum + (status[d.id].on && status[d.id].power ? status[d.id].power : 0), 0);
+  const hasPower = known.some((d) => status[d.id].power != null);
+
+  const pill = $("#online-pill");
+  pill.classList.remove("ok", "warn", "bad");
+  if (!devs.length) pill.lastElementChild.textContent = "No devices";
+  else if (!known.length) pill.lastElementChild.textContent = "Checking…";
+  else {
+    pill.lastElementChild.textContent = online === devs.length ? "Online" : `${online} of ${devs.length} online`;
+    pill.classList.add(online === devs.length ? "ok" : online ? "warn" : "bad");
+  }
+
+  $("#st-status").textContent = !devs.length ? "No devices" : busy.size ? "Refreshing" : online === devs.length ? "All reachable" : known.length ? `${devs.length - online} unreachable` : "Idle";
+  $("#st-on").textContent = known.length ? `${onCount}/${devs.length}` : "—";
+  $("#st-power").textContent = hasPower ? `${watts.toFixed(1)} W` : "—";
+  $("#st-refresh").textContent = ago(lastRefresh);
+  $("#st-status").title = $("#st-status").textContent;
+  ["#btn-all-on", "#btn-all-off", "#btn-refresh"].forEach((s) => ($(s).disabled = !devs.length));
+}
+
+async function refreshOne(id) {
+  busy.add(id);
+  renderHome();
+  try { status[id] = await invoke("device_status", { id }); }
+  catch (e) { status[id] = { id, online: false, error: String(e) }; }
+  finally { busy.delete(id); }
+  renderHome();
+}
+
+async function refreshAll() {
+  if (!cfg.devices.length) return;
+  await Promise.all(cfg.devices.map((d) => refreshOne(d.id)));
+  lastRefresh = new Date();
+  await reloadConfig(); // versions may have been detected
+  renderHome();
+}
+
+async function setPower(id, on) {
+  busy.add(id);
+  renderHome();
+  try {
+    const st = await invoke("set_power", { id, on });
+    status[id] = st;
+    if (!st.online) toast(`${label(cfg.devices.find((d) => d.id === id) || { id })}: ${st.error}`, true);
+  } catch (e) {
+    toast(String(e), true);
+  } finally {
+    busy.delete(id);
+    renderHome();
+  }
+}
+
+async function setAll(on) {
+  if (!on && cfg.settings.confirm_all_off) {
+    if (!(await confirmBox("Turn everything off?", `This switches off all ${cfg.devices.length} plug(s).`, "Turn off"))) return;
+  }
+  await Promise.all(cfg.devices.map((d) => setPower(d.id, on)));
+  lastRefresh = new Date();
+  renderHome();
+}
+
+/* ================================================================ devices */
+
+function renderDevices() {
+  const devs = cfg.devices;
+  const pill = $("#dev-count-pill");
+  pill.lastElementChild.textContent = `${devs.length} device${devs.length === 1 ? "" : "s"}`;
+  pill.classList.toggle("ok", devs.length > 0);
+
+  $("#dev-list").innerHTML = devs.length
+    ? devs.map((d, i) => {
+        const missing = [!d.key && "local key", !d.ip && "IP address"].filter(Boolean);
+        const meta = missing.length
+          ? `<span class="warnline">Needs ${missing.join(" and ")}</span>`
+          : `${esc(d.ip)} · ${d.version === "auto" ? "Protocol auto" : "v" + esc(d.version)}${d.switch_dp ? " · DP " + esc(d.switch_dp) : ""}`;
+        return `
+        <div class="dev">
+          <div class="order">
+            <button data-move="-1" data-id="${esc(d.id)}" ${i === 0 ? "disabled" : ""} title="Move up">▲</button>
+            <button data-move="1" data-id="${esc(d.id)}" ${i === devs.length - 1 ? "disabled" : ""} title="Move down">▼</button>
+          </div>
+          <div class="txt">
+            <div class="name">${esc(label(d))}</div>
+            <div class="meta">${meta}</div>
+          </div>
+          <button class="btn outline" data-edit="${esc(d.id)}">Edit</button>
+        </div>`;
+      }).join("")
+    : `<div class="dev-empty">No devices yet. Import them from the Tuya cloud below, or add one manually.</div>`;
+
+  const s = cfg.settings;
+  const f = $("#cloud-form");
+  if (s.cloud_region) f.region.value = s.cloud_region;
+  if (s.cloud_access_id && !f.access_id.value) f.access_id.value = s.cloud_access_id;
+}
+
+function openEditor(id) {
+  editingId = id;
+  const d = cfg.devices.find((x) => x.id === id) || { name: "", id: "", key: "", ip: "", version: "auto", switch_dp: "" };
+  const f = $("#editor");
+  for (const k of ["name", "id", "key", "ip", "version", "switch_dp"]) f[k].value = d[k] ?? "";
+  f.key.type = "password";
+  $("#editor .sub").textContent = id ? "EDIT DEVICE" : "NEW DEVICE";
+  $("#ed-remove").hidden = !id;
+  f.hidden = false;
+  f.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  (id ? f.name : f.id).focus();
+}
+
+function closeEditor() {
+  editingId = null;
+  $("#editor").hidden = true;
+}
+
+async function saveEditor(ev) {
+  ev.preventDefault();
+  const f = $("#editor");
+  const device = {
+    name: f.name.value, id: f.id.value, key: f.key.value, ip: f.ip.value,
+    version: f.version.value, switch_dp: f.switch_dp.value,
+  };
+  try {
+    cfg = await invoke("save_device", { device, originalId: editingId || null });
+    if (editingId && editingId !== device.id.trim()) delete status[editingId];
+    delete status[device.id.trim()];
+    closeEditor();
+    renderAll();
+    toast("Device saved");
+    if (device.ip.trim() && device.key.trim()) refreshOne(device.id.trim());
+  } catch (e) {
+    toast(String(e), true);
+  }
+}
+
+async function removeEditing() {
+  const d = cfg.devices.find((x) => x.id === editingId);
+  if (!d) return;
+  if (!(await confirmBox("Remove device?", `"${label(d)}" will be removed from Switchboard. The plug itself is not changed.`, "Remove"))) return;
+  cfg = await invoke("remove_device", { id: d.id });
+  delete status[d.id];
+  closeEditor();
+  renderAll();
+}
+
+async function scanNetwork() {
+  await withSpinner($("#btn-scan"), async () => {
+    toast("Scanning your network… this takes about 10 seconds");
+    try {
+      const r = await invoke("scan_network");
+      cfg = r.config;
+      const box = $("#scan-results");
+      box.hidden = false;
+      box.innerHTML = r.found.length
+        ? r.found.map((f) => `
+            <div class="r">
+              <span class="ip">${esc(f.ip)}</span>
+              <span class="who">${f.id ? `<b>${esc(f.name || f.id)}</b>` : "Unknown Tuya device"}${f.version && f.version !== "auto" ? ` · v${esc(f.version)}` : ""}</span>
+              ${f.id ? "" : `<button class="btn outline" data-add-ip="${esc(f.ip)}">Add</button>`}
+            </div>`).join("")
+        : `<div class="r"><span class="who">No Tuya devices answered. Make sure this device is on the same Wi-Fi as your plugs.</span></div>`;
+      toast(r.updated ? `Found ${r.found.length} device(s), updated ${r.updated}` : `Found ${r.found.length} device(s)`);
+      renderAll();
+      refreshAll();
+    } catch (e) {
+      toast(String(e), true);
+    }
+  });
+}
+
+async function importCloud() {
+  const f = $("#cloud-form");
+  const args = {
+    region: f.region.value,
+    accessId: f.access_id.value.trim(),
+    accessSecret: f.access_secret.value.trim(),
+    deviceId: f.device_id.value.trim(),
+  };
+  if (!args.accessId || !args.accessSecret || !args.deviceId) {
+    toast("Fill in Access ID, Access Secret and a device ID first", true);
+    return;
+  }
+  await withSpinner($("#btn-import"), async () => {
+    try {
+      const r = await invoke("cloud_import", args);
+      cfg = r.config;
+      f.access_secret.value = "";
+      renderAll();
+      toast(`Imported: ${r.added} new, ${r.updated} updated. Now finding them on your network…`);
+      await scanNetwork();
+    } catch (e) {
+      toast(String(e), true);
+    }
+  });
+}
+
+/* ================================================================ settings */
+
+function renderSettings() {
+  const s = cfg.settings;
+  $("#theme-grid").innerHTML = THEMES.map(([id, name]) => `
+    <button class="swatch ${s.theme === id ? "sel" : ""}" data-theme="${id}" data-pick="${id}">
+      <span class="b1"></span><span class="b2"></span><span class="lbl">${name}</span>
+    </button>`).join("");
+  $("#set-refresh").value = String(s.refresh_interval ?? 30);
+  $("#set-launch").checked = !!s.refresh_on_launch;
+  $("#set-confirm").checked = !!s.confirm_all_off;
+  $("#set-details").checked = !!s.show_details;
+  $("#set-updates").checked = !!s.check_updates_on_launch;
+  $("#set-dir").value = info.config_dir || "";
+}
+
+async function saveSettings(patch) {
+  try {
+    cfg = await invoke("save_settings", { settings: { ...cfg.settings, ...patch } });
+  } catch (e) {
+    toast(String(e), true);
+  }
+  applyTheme();
+  scheduleRefresh();
+  renderAll();
+}
+
+function applyTheme() {
+  document.documentElement.dataset.theme = cfg.settings.theme || "amethyst";
+}
+
+function scheduleRefresh() {
+  clearInterval(refreshTimer);
+  const secs = Number(cfg.settings.refresh_interval) || 0;
+  if (secs > 0) refreshTimer = setInterval(() => { if (!busy.size && !document.hidden) refreshAll(); }, secs * 1000);
+}
+
+/* ================================================================ console */
+
+let logCount = -1;
+async function renderConsole(force) {
+  const lines = await invoke("get_logs");
+  if (!force && lines.length === logCount) return;
+  logCount = lines.length;
+  const box = $("#console");
+  const atBottom = box.scrollTop + box.clientHeight >= box.scrollHeight - 20;
+  box.innerHTML = lines.length
+    ? lines.map((l) => `<div><span class="t">${esc(l.time)}</span> <span class="lv ${l.level}">${l.level}</span>${esc(l.message)}</div>`).join("")
+    : `<div class="t">Nothing logged yet.</div>`;
+  if (atBottom || force) box.scrollTop = box.scrollHeight;
+}
+
+async function copyLog() {
+  const lines = await invoke("get_logs");
+  const text = lines.map((l) => `${l.time} ${l.level.padEnd(5)} ${l.message}`).join("\n");
+  try {
+    await navigator.clipboard.writeText(text);
+    toast("Log copied");
+  } catch {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    document.body.append(ta);
+    ta.select();
+    document.execCommand("copy");
+    ta.remove();
+    toast("Log copied");
+  }
+}
+
+/* ================================================================ about */
+
+async function checkUpdates(quiet) {
+  const pill = $("#update-pill");
+  try {
+    const u = await invoke("check_updates");
+    pill.classList.remove("warn", "bad");
+    pill.classList.add(u.newer ? "warn" : "ok");
+    pill.lastElementChild.textContent = u.newer ? `Update available · ${u.latest}` : `Up to date · v${u.current}`;
+    pill.dataset.url = u.url;
+    $("#about-checked").textContent = `Today, ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
+    if (u.newer) toast(`Switchboard ${u.latest} is available. See About.`);
+    else if (!quiet) toast("You're on the latest version");
+  } catch (e) {
+    if (!quiet) toast(String(e), true);
+  }
+}
+
+function renderAbout() {
+  $("#ver").textContent = `v${info.version}`;
+  const pill = $("#update-pill");
+  if (!pill.classList.contains("ok") && !pill.classList.contains("warn")) pill.lastElementChild.textContent = `v${info.version}`;
+  const names = { linux: "Linux", windows: "Windows", android: "Android", macos: "macOS" };
+  $("#about-platform").textContent = names[info.platform] || info.platform || "—";
+}
+
+/* ================================================================ wiring */
+
+function renderAll() {
+  renderHome();
+  renderDevices();
+  renderSettings();
+  renderAbout();
+}
+
+async function reloadConfig() {
+  cfg = await invoke("get_config");
+}
+
+function wire() {
+  $("#tabs").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-page]");
+    if (b) showPage(b.dataset.page);
+  });
+  document.addEventListener("click", (e) => {
+    const go = e.target.closest("[data-goto]");
+    if (go) showPage(go.dataset.goto);
+    const link = e.target.closest("[data-url]");
+    if (link) { e.preventDefault(); openUrl(link.dataset.url); }
+  });
+
+  // Home
+  $("#plug-grid").addEventListener("click", (e) => {
+    const b = e.target.closest(".power");
+    if (!b || b.disabled) return;
+    const id = b.dataset.id;
+    setPower(id, !(status[id]?.on === true));
+  });
+  $("#btn-refresh").onclick = (e) => withSpinner(e.currentTarget, refreshAll);
+  $("#btn-all-on").onclick = () => setAll(true);
+  $("#btn-all-off").onclick = () => setAll(false);
+
+  // Devices
+  $("#dev-list").addEventListener("click", async (e) => {
+    const ed = e.target.closest("[data-edit]");
+    if (ed) return openEditor(ed.dataset.edit);
+    const mv = e.target.closest("[data-move]");
+    if (mv) {
+      cfg = await invoke("move_device", { id: mv.dataset.id, delta: Number(mv.dataset.move) });
+      renderAll();
+    }
+  });
+  $("#btn-add").onclick = () => openEditor("");
+  $("#ed-cancel").onclick = closeEditor;
+  $("#ed-remove").onclick = removeEditing;
+  $("#editor").addEventListener("submit", saveEditor);
+  $("#key-eye").onclick = () => {
+    const k = $("#editor").key;
+    k.type = k.type === "password" ? "text" : "password";
+  };
+  $("#btn-scan").onclick = scanNetwork;
+  $("#btn-import").onclick = importCloud;
+  $("#scan-results").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-add-ip]");
+    if (!b) return;
+    openEditor("");
+    $("#editor").ip.value = b.dataset.addIp;
+  });
+
+  // Settings
+  $("#theme-grid").addEventListener("click", (e) => {
+    const s = e.target.closest("[data-pick]");
+    if (s) saveSettings({ theme: s.dataset.pick });
+  });
+  $("#set-refresh").onchange = (e) => saveSettings({ refresh_interval: Number(e.target.value) });
+  $("#set-launch").onchange = (e) => saveSettings({ refresh_on_launch: e.target.checked });
+  $("#set-confirm").onchange = (e) => saveSettings({ confirm_all_off: e.target.checked });
+  $("#set-details").onchange = (e) => saveSettings({ show_details: e.target.checked });
+  $("#set-updates").onchange = (e) => saveSettings({ check_updates_on_launch: e.target.checked });
+
+  // Console
+  $("#btn-clear-log").onclick = async () => { await invoke("clear_logs"); renderConsole(true); };
+  $("#btn-copy-log").onclick = copyLog;
+
+  // About
+  $("#btn-github").onclick = () => openUrl(`https://github.com/${info.repo}`);
+  $("#btn-releases").onclick = () => openUrl($("#update-pill").dataset.url || `https://github.com/${info.repo}/releases`);
+  $("#btn-updates").onclick = (e) => withSpinner(e.currentTarget, () => checkUpdates(false));
+
+  // Keep "Last refresh" ticking; refresh when the app comes back to the foreground.
+  setInterval(() => ($("#st-refresh").textContent = ago(lastRefresh)), 15000);
+  document.addEventListener("visibilitychange", () => {
+    const secs = Number(cfg.settings.refresh_interval) || 0;
+    if (!document.hidden && secs && lastRefresh && Date.now() - lastRefresh > secs * 1000) refreshAll();
+  });
+}
+
+async function init() {
+  wire();
+  try {
+    [cfg, info] = await Promise.all([invoke("get_config"), invoke("app_info")]);
+  } catch (e) {
+    toast(`Couldn't load settings: ${e}`, true);
+  }
+  applyTheme();
+  renderAll();
+  scheduleRefresh();
+  if (cfg.settings.refresh_on_launch) refreshAll();
+  if (cfg.settings.check_updates_on_launch) checkUpdates(true);
+}
+
+init();
+
+/* ================================================================ demo backend
+   Used only when the page is opened outside Tauri (e.g. in a normal browser),
+   so the design can be previewed without building the app. */
+
+function demoInvoke(cmd, args = {}) {
+  const D = (demoInvoke.state ??= {
+    cfg: {
+      devices: [
+        { id: "eb1a2b3c4d5e6f7a8b9c0d", name: "Desk Lamp", key: "abcdefghijklmnop", ip: "10.0.0.57", version: "3.3", switch_dp: "" },
+        { id: "eb9f8e7d6c5b4a3f2e1d0c", name: "Space Heater", key: "abcdefghijklmnop", ip: "10.0.0.59", version: "3.4", switch_dp: "" },
+        { id: "ebffeeddccbbaa99887766", name: "Fish Tank", key: "", ip: "", version: "auto", switch_dp: "" },
+      ],
+      settings: { theme: "amethyst", refresh_interval: 30, refresh_on_launch: true, confirm_all_off: true, show_details: true, check_updates_on_launch: false, cloud_region: "us", cloud_access_id: "" },
+    },
+    on: { eb1a2b3c4d5e6f7a8b9c0d: true, eb9f8e7d6c5b4a3f2e1d0c: false },
+    logs: [
+      { time: "12:04:28", level: "INFO", message: "Switchboard v0.1.0 started (demo mode)" },
+      { time: "12:04:29", level: "INFO", message: "Loaded 3 device(s)" },
+      { time: "12:04:31", level: "WARN", message: "Fish Tank: No IP address yet. Use Scan network on the Devices tab." },
+    ],
+  });
+  const clone = (x) => JSON.parse(JSON.stringify(x));
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const st = (id) => {
+    const d = D.cfg.devices.find((x) => x.id === id);
+    if (!d || !d.ip || !d.key) return { id, online: false, error: "No IP address yet. Use Scan network on the Devices tab." };
+    const on = !!D.on[id];
+    return { id, online: true, on, switch_dp: "1", version: d.version === "auto" ? "3.3" : d.version, power: id.startsWith("eb9") && on ? 1480.5 : null };
+  };
+  switch (cmd) {
+    case "get_config": return Promise.resolve(clone(D.cfg));
+    case "app_info": return Promise.resolve({ version: "0.1.0", repo: "TheDoctorTTV/smartplugs", config_dir: "~/.config/com.thedoctorttv.switchboard", platform: "linux" });
+    case "save_settings": D.cfg.settings = args.settings; return Promise.resolve(clone(D.cfg));
+    case "device_status": return wait(500).then(() => st(args.id));
+    case "set_power": D.on[args.id] = args.on; return wait(400).then(() => st(args.id));
+    case "get_logs": return Promise.resolve(clone(D.logs));
+    case "clear_logs": D.logs = []; return Promise.resolve();
+    case "check_updates": return wait(500).then(() => ({ current: "0.1.0", latest: "v0.1.0", newer: false, url: "" }));
+    case "save_device": {
+      const i = D.cfg.devices.findIndex((x) => x.id === (args.originalId ?? args.device.id));
+      if (i >= 0) D.cfg.devices[i] = args.device; else D.cfg.devices.push(args.device);
+      return Promise.resolve(clone(D.cfg));
+    }
+    case "remove_device": D.cfg.devices = D.cfg.devices.filter((x) => x.id !== args.id); return Promise.resolve(clone(D.cfg));
+    case "move_device": {
+      const a = D.cfg.devices, i = a.findIndex((x) => x.id === args.id), j = Math.max(0, Math.min(a.length - 1, i + args.delta));
+      a.splice(j, 0, a.splice(i, 1)[0]);
+      return Promise.resolve(clone(D.cfg));
+    }
+    case "scan_network": return wait(1500).then(() => ({ found: [{ ip: "10.0.0.57", id: "eb1a2b3c4d5e6f7a8b9c0d", name: "Desk Lamp", version: "3.3" }, { ip: "10.0.0.59", id: "eb9f8e7d6c5b4a3f2e1d0c", name: "Space Heater", version: "3.4" }, { ip: "10.0.0.61", id: null, name: null, version: null }], updated: 0, config: clone(D.cfg) }));
+    case "cloud_import": return wait(800).then(() => Promise.reject("Demo mode: cloud import needs the real app"));
+    default: return Promise.reject(`Unknown command ${cmd}`);
+  }
+}

@@ -1,0 +1,17 @@
+# Build output
+/dist/
+/src-tauri/target/
+/src-tauri/gen/schemas/
+
+# Android release signing key (back it up somewhere safe, never commit it)
+/android-keystore/
+
+# Editors / OS
+.idea/
+.vscode/
+*.swp
+.DS_Store
+.claude
+
+# Local-only helper scripts
+/install-android.sh
