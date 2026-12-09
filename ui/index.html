@@ -188,6 +188,22 @@
           <label class="check"><input type="checkbox" id="set-details"><span></span>Show IP and protocol on cards</label>
           <label class="check"><input type="checkbox" id="set-updates"><span></span>Check for updates on launch</label>
         </div>
+
+        <div class="sub">NETWORK SCAN</div>
+        <div class="form-grid narrow">
+          <div class="field"><label>Scan every</label>
+            <div class="select-wrap"><select class="input" id="set-scan-interval">
+              <option value="5">5 minutes</option><option value="15">15 minutes</option>
+              <option value="30">30 minutes</option><option value="60">Hour</option>
+              <option value="360">6 hours</option><option value="720">12 hours</option>
+              <option value="1440">24 hours</option>
+            </select></div>
+          </div>
+        </div>
+        <div class="checks">
+          <label class="check"><input type="checkbox" id="set-autoscan"><span></span>Scan the network automatically</label>
+          <label class="check"><input type="checkbox" id="set-scanfail"><span></span>Scan when a device can't be reached</label>
+        </div>
       </section>
 
       <!-- ============================== CONSOLE -->

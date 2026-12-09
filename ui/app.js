@@ -27,6 +27,11 @@ const status = {};          // id -> DeviceStatus
 const busy = new Set();     // ids with a request in flight
 let lastRefresh = null;
 let refreshTimer = null;
+let scanTimer = null;
+let scanning = false;       // a network scan (manual or automatic) is running
+let lastScan = 0;           // ms timestamp of the last finished scan
+const launchedAt = Date.now();
+const FAIL_SCAN_COOLDOWN = 5 * 60 * 1000; // at most one scan-on-failure per 5 min
 let consoleTimer = null;
 let editingId = null;       // null = closed, "" = new device, else original id
 
@@ -188,6 +193,54 @@ async function refreshAll() {
   lastRefresh = new Date();
   await reloadConfig(); // versions may have been detected
   renderHome();
+  await scanIfUnreachable();
+}
+
+// A saved device that can't be reached has probably been given a new IP by
+// the router. Scan once (rate limited) and re-check only the devices that moved.
+async function scanIfUnreachable() {
+  if (!cfg.settings.scan_on_failure || scanning) return;
+  if (Date.now() - lastScan < FAIL_SCAN_COOLDOWN) return;
+  const down = cfg.devices.filter((d) => d.key && status[d.id] && !status[d.id].online);
+  if (!down.length) return;
+  const before = Object.fromEntries(down.map((d) => [d.id, d.ip]));
+  const r = await backgroundScan();
+  if (!r?.updated) return;
+  const moved = cfg.devices.filter((d) => d.id in before && d.ip !== before[d.id]);
+  await Promise.all(moved.map((d) => refreshOne(d.id)));
+}
+
+// Scan without the results list. Returns the scan result, or null if a scan
+// was already running or it failed.
+async function backgroundScan() {
+  if (scanning) return null;
+  scanning = true;
+  try {
+    const r = await invoke("scan_network");
+    cfg = r.config;
+    if (r.updated) toast(`Network scan: updated the IP of ${r.updated} device(s)`);
+    renderAll();
+    return r;
+  } catch (e) {
+    toast(`Network scan failed: ${errText(e)}`, true);
+    return null;
+  } finally {
+    scanning = false;
+    lastScan = Date.now();
+  }
+}
+
+async function autoScan() {
+  if (document.hidden || busy.size) return;
+  const r = await backgroundScan();
+  if (r?.updated) refreshAll();
+}
+
+function scheduleScan() {
+  clearInterval(scanTimer);
+  scanTimer = null;
+  const mins = Number(cfg.settings.auto_scan_interval) || 0;
+  if (cfg.settings.auto_scan && mins > 0) scanTimer = setInterval(autoScan, mins * 60 * 1000);
 }
 
 async function setPower(id, on) {
@@ -298,8 +351,13 @@ async function removeEditing() {
 }
 
 async function scanNetwork() {
+  if (scanning) {
+    toast("A network scan is already running");
+    return;
+  }
   await withSpinner($("#btn-scan"), async () => {
     toast("Scanning your network… this takes about 10 seconds");
+    scanning = true;
     try {
       const r = await invoke("scan_network");
       cfg = r.config;
@@ -314,10 +372,15 @@ async function scanNetwork() {
             </div>`).join("")
         : `<div class="r"><span class="who">No Tuya devices answered. Make sure this device is on the same Wi-Fi as your plugs.</span></div>`;
       toast(r.updated ? `Found ${r.found.length} device(s), updated ${r.updated}` : `Found ${r.found.length} device(s)`);
+      scanning = false;
+      lastScan = Date.now();
       renderAll();
       refreshAll();
     } catch (e) {
       toast(errText(e), true);
+    } finally {
+      scanning = false;
+      lastScan = Date.now();
     }
   });
 }
@@ -445,6 +508,10 @@ function renderSettings() {
   $("#set-confirm").checked = !!s.confirm_all_off;
   $("#set-details").checked = !!s.show_details;
   $("#set-updates").checked = !!s.check_updates_on_launch;
+  $("#set-autoscan").checked = !!s.auto_scan;
+  $("#set-scan-interval").value = String(s.auto_scan_interval ?? 60);
+  $("#set-scan-interval").disabled = !s.auto_scan;
+  $("#set-scanfail").checked = !!s.scan_on_failure;
   $("#set-dir").value = info.config_dir || "";
 }
 
@@ -456,6 +523,7 @@ async function saveSettings(patch) {
   }
   applyTheme();
   scheduleRefresh();
+  scheduleScan();
   renderAll();
 }
 
@@ -596,6 +664,9 @@ function wire() {
   $("#set-confirm").onchange = (e) => saveSettings({ confirm_all_off: e.target.checked });
   $("#set-details").onchange = (e) => saveSettings({ show_details: e.target.checked });
   $("#set-updates").onchange = (e) => saveSettings({ check_updates_on_launch: e.target.checked });
+  $("#set-autoscan").onchange = (e) => saveSettings({ auto_scan: e.target.checked });
+  $("#set-scan-interval").onchange = (e) => saveSettings({ auto_scan_interval: Number(e.target.value) });
+  $("#set-scanfail").onchange = (e) => saveSettings({ scan_on_failure: e.target.checked });
 
   // Console
   $("#btn-clear-log").onclick = async () => { await invoke("clear_logs"); renderConsole(true); };
@@ -611,6 +682,9 @@ function wire() {
   document.addEventListener("visibilitychange", () => {
     const secs = Number(cfg.settings.refresh_interval) || 0;
     if (!document.hidden && secs && lastRefresh && Date.now() - lastRefresh > secs * 1000) refreshAll();
+    // Timers don't run while the app is in the background (Android), so catch up on a missed scan.
+    const mins = Number(cfg.settings.auto_scan_interval) || 0;
+    if (!document.hidden && cfg.settings.auto_scan && mins && Date.now() - Math.max(lastScan, launchedAt) > mins * 60 * 1000) autoScan();
   });
 }
 
@@ -624,6 +698,7 @@ async function init() {
   applyTheme();
   renderAll();
   scheduleRefresh();
+  scheduleScan();
   if (cfg.settings.refresh_on_launch) refreshAll();
   if (cfg.settings.check_updates_on_launch) checkUpdates(true);
 }
@@ -642,7 +717,7 @@ function demoInvoke(cmd, args = {}) {
         { id: "eb9f8e7d6c5b4a3f2e1d0c", name: "Space Heater", key: "abcdefghijklmnop", ip: "10.0.0.59", version: "3.4", switch_dp: "" },
         { id: "ebffeeddccbbaa99887766", name: "Fish Tank", key: "", ip: "", version: "auto", switch_dp: "" },
       ],
-      settings: { theme: "amethyst", refresh_interval: 30, refresh_on_launch: true, confirm_all_off: true, show_details: true, check_updates_on_launch: false, cloud_region: "us", cloud_access_id: "" },
+      settings: { theme: "amethyst", refresh_interval: 30, refresh_on_launch: true, confirm_all_off: true, show_details: true, check_updates_on_launch: false, auto_scan: false, auto_scan_interval: 60, scan_on_failure: true, cloud_region: "us", cloud_access_id: "" },
     },
     on: { eb1a2b3c4d5e6f7a8b9c0d: true, eb9f8e7d6c5b4a3f2e1d0c: false },
     logs: [

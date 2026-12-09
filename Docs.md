@@ -101,6 +101,35 @@ devices → Allow.
 `setup-deps.sh` only runs when the folder is missing. Deleting the folder
 and running init again loses these edits.
 
+## Automatic network scans
+
+Routers can give a plug a new IP when its DHCP lease renews or it reconnects,
+which leaves the saved IP pointing at nothing or at another device. Two
+settings (Settings → Network scan) re-run **Scan network** without the user
+doing it. That scan matches devices by ID, so it saves each moved plug's new IP.
+
+| Setting | Config key | Default | What it does |
+|---|---|---|---|
+| Scan the network automatically | `auto_scan` | off | Scans on a timer. |
+| Scan every | `auto_scan_interval` (minutes) | 60 | 5, 15, 30, 60, 360, 720 or 1440. Disabled while the toggle is off. |
+| Scan when a device can't be reached | `scan_on_failure` | on | After a refresh of all devices, if any device that has a local key is offline, scans once and re-checks only the devices whose IP changed. |
+
+How it runs (all in `ui/app.js`):
+
+- One `scanning` flag covers manual, timed and on-failure scans, so they never
+  overlap. A manual scan started during a background one shows a toast.
+- Scan-on-failure runs at most once every 5 minutes (`FAIL_SCAN_COOLDOWN`),
+  counted from the last scan of any kind, so a plug that's really unplugged
+  doesn't cause a scan on every refresh.
+- The timer skips a run while the app is hidden or a device request is in
+  flight. Timers stop while the app is in the background (Android), so
+  coming back to the foreground runs a scan if one was missed.
+- Background scans don't show the results list. They show a toast only when
+  an IP was updated.
+
+Only refreshes trigger scan-on-failure. A failed on/off tap doesn't, but the
+next refresh will.
+
 ## Sharing devices between installs
 
 **Devices → Share with another device** copies the device list (names, IDs,

@@ -42,6 +42,12 @@ pub struct Settings {
     pub confirm_all_off: bool,
     pub show_details: bool,
     pub check_updates_on_launch: bool,
+    /// Scan the network on a timer, so devices whose IP changed are found again.
+    pub auto_scan: bool,
+    /// Minutes between automatic scans (used when `auto_scan` is on).
+    pub auto_scan_interval: u32,
+    /// Scan once when a saved device can't be reached, then retry it.
+    pub scan_on_failure: bool,
     /// Remembered for the Tuya cloud import form (the secret is never saved).
     pub cloud_region: String,
     pub cloud_access_id: String,
@@ -56,6 +62,9 @@ impl Default for Settings {
             confirm_all_off: true,
             show_details: true,
             check_updates_on_launch: false,
+            auto_scan: false,
+            auto_scan_interval: 60,
+            scan_on_failure: true,
             cloud_region: "us".into(),
             cloud_access_id: String::new(),
         }
