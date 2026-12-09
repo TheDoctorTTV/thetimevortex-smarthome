@@ -19,3 +19,8 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+
+# In-app updates: Rust creates this plugin by class name (src/updates.rs), so
+# R8 must not remove or rename it in release builds.
+-keep class com.thetimevortex.smarthome.ApkInstallerPlugin { *; }
+-keep class com.thetimevortex.smarthome.InstallArgs { *; }

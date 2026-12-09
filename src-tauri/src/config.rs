@@ -42,6 +42,8 @@ pub struct Settings {
     pub confirm_all_off: bool,
     pub show_details: bool,
     pub check_updates_on_launch: bool,
+    /// Update channel: false = releases only, true = pre-releases only.
+    pub update_prerelease: bool,
     /// Scan the network on a timer, so devices whose IP changed are found again.
     pub auto_scan: bool,
     /// Minutes between automatic scans (used when `auto_scan` is on).
@@ -62,6 +64,7 @@ impl Default for Settings {
             confirm_all_off: true,
             show_details: true,
             check_updates_on_launch: false,
+            update_prerelease: false,
             auto_scan: false,
             auto_scan_interval: 60,
             scan_on_failure: true,

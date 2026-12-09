@@ -45,14 +45,17 @@
       <!-- ============================== HOME -->
       <section class="page active" id="page-home">
         <div class="section-head">
-          <div>
+          <div class="title">
             <h2>Home</h2>
             <span class="status-pill" id="online-pill"><i></i><span>…</span></span>
           </div>
-          <button class="icon-btn" id="btn-refresh" title="Refresh">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 4v5h-5"/></svg>
-          </button>
+          <div class="head-end">
+            <button class="icon-btn" id="btn-refresh" title="Refresh">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 4v5h-5"/></svg>
+            </button>
+          </div>
         </div>
+        <div class="body">
 
         <div class="tile-grid" id="tiles">
           <!-- Summary tile: same size as a plug tile, like the weather card in Smart Life -->
@@ -76,18 +79,22 @@
           <button class="btn primary" data-goto="devices">Add devices</button>
         </div>
 
-        <div class="actions" id="home-actions">
+        <div class="actions center" id="home-actions">
           <button class="btn secondary" id="btn-all-off">All off</button>
           <button class="btn primary" id="btn-all-on">All on</button>
+        </div>
         </div>
       </section>
 
       <!-- ============================== DEVICES -->
       <section class="page" id="page-devices">
         <div class="section-head">
-          <h2>Devices</h2>
-          <span class="status-pill" id="dev-count-pill"><i></i><span>0 devices</span></span>
+          <div class="title">
+            <h2>Devices</h2>
+            <span class="status-pill" id="dev-count-pill"><i></i><span>0 devices</span></span>
+          </div>
         </div>
+        <div class="body">
 
         <div class="dev-list" id="dev-list"></div>
 
@@ -133,86 +140,109 @@
           <button class="btn outline" id="btn-paste-import">Import</button>
         </div>
 
-        <div class="sub">IMPORT FROM TUYA CLOUD</div>
-        <details class="help">
-          <summary>How do I get these? (one-time setup, about 5 minutes)</summary>
-          <ol>
-            <li>Sign up for free at <a href="#" data-url="https://iot.tuya.com">iot.tuya.com</a>.</li>
-            <li>Cloud → Development → <b>Create Cloud Project</b>. Pick "Smart Home" and the data center for your region.</li>
-            <li>Open the project → Devices → Link App Account → <b>Add App Account</b>, then scan the QR code from the Smart Life app (Me → scan icon, top right).</li>
-            <li>Copy the <b>Access ID</b> and <b>Access Secret</b> from the project's Overview into the boxes below.</li>
-            <li>For "Any device ID": in Smart Life, open a plug → ✎ (top right) → Device Information → <b>Virtual ID</b>.</li>
-          </ol>
-          <p class="muted">Your secret is only used for this import and is never saved. After importing, everything runs locally.</p>
-        </details>
-        <form class="form-grid" id="cloud-form" autocomplete="off">
-          <div class="field"><label>Region</label>
-            <div class="select-wrap"><select class="input" name="region">
-              <option value="us">Western America</option>
-              <option value="us-e">Eastern America</option>
-              <option value="eu">Central Europe</option>
-              <option value="eu-w">Western Europe</option>
-              <option value="in">India</option>
-              <option value="cn">China</option>
-            </select></div>
-          </div>
-          <div class="field"><label>Access ID</label><input class="input" name="access_id" placeholder="Client ID"></div>
-          <div class="field"><label>Access Secret</label><input class="input" name="access_secret" type="password" placeholder="Client secret"></div>
-          <div class="field"><label>Any device ID</label><input class="input" name="device_id" placeholder="Virtual ID of one plug"></div>
-        </form>
-        <div class="actions">
-          <button class="btn primary" id="btn-import">Import devices</button>
         </div>
       </section>
 
       <!-- ============================== SETTINGS -->
       <section class="page" id="page-settings">
-        <div class="section-head"><h2>Settings</h2></div>
-        <div class="sub">THEME</div>
-        <div class="theme-grid" id="theme-grid"></div>
-
-        <div class="sub">GENERAL</div>
-        <div class="form-grid narrow">
-          <div class="field"><label>Auto refresh</label>
-            <div class="select-wrap"><select class="input" id="set-refresh">
-              <option value="0">Off</option><option value="10">Every 10 seconds</option>
-              <option value="30">Every 30 seconds</option><option value="60">Every minute</option>
-              <option value="300">Every 5 minutes</option>
-            </select></div>
+        <div class="section-head"><div class="title"><h2>Settings</h2></div></div>
+        <div class="body">
+        <!-- Each section is a <details> card; app.js remembers which are open. -->
+        <details class="card" data-card="theme">
+          <summary><span>Theme</span><span class="sum-val" id="theme-name"></span></summary>
+          <div class="card-body">
+            <div class="theme-grid" id="theme-grid"></div>
           </div>
-          <div class="field"><label>Config folder</label><input class="input" id="set-dir" readonly></div>
-        </div>
-        <div class="checks">
-          <label class="check"><input type="checkbox" id="set-launch"><span></span>Refresh on launch</label>
-          <label class="check"><input type="checkbox" id="set-confirm"><span></span>Confirm before "All off"</label>
-          <label class="check"><input type="checkbox" id="set-details"><span></span>Show IP and protocol on cards</label>
-          <label class="check"><input type="checkbox" id="set-updates"><span></span>Check for updates on launch</label>
-        </div>
+        </details>
 
-        <div class="sub">NETWORK SCAN</div>
-        <div class="form-grid narrow">
-          <div class="field"><label>Scan every</label>
-            <div class="select-wrap"><select class="input" id="set-scan-interval">
-              <option value="5">5 minutes</option><option value="15">15 minutes</option>
-              <option value="30">30 minutes</option><option value="60">Hour</option>
-              <option value="360">6 hours</option><option value="720">12 hours</option>
-              <option value="1440">24 hours</option>
-            </select></div>
+        <details class="card" data-card="general" open>
+          <summary><span>General</span></summary>
+          <div class="card-body">
+            <div class="form-grid narrow">
+              <div class="field"><label>Auto refresh</label>
+                <div class="select-wrap"><select class="input" id="set-refresh">
+                  <option value="0">Off</option><option value="10">Every 10 seconds</option>
+                  <option value="30">Every 30 seconds</option><option value="60">Every minute</option>
+                  <option value="300">Every 5 minutes</option>
+                </select></div>
+              </div>
+              <div class="field"><label>Config folder</label><input class="input" id="set-dir" readonly></div>
+            </div>
+            <div class="checks">
+              <label class="check"><input type="checkbox" id="set-launch"><span></span>Refresh on launch</label>
+              <label class="check"><input type="checkbox" id="set-confirm"><span></span>Confirm before "All off"</label>
+              <label class="check"><input type="checkbox" id="set-details"><span></span>Show IP and protocol on cards</label>
+              <label class="check"><input type="checkbox" id="set-updates"><span></span>Check for updates on launch</label>
+            </div>
           </div>
-        </div>
-        <div class="checks">
-          <label class="check"><input type="checkbox" id="set-autoscan"><span></span>Scan the network automatically</label>
-          <label class="check"><input type="checkbox" id="set-scanfail"><span></span>Scan when a device can't be reached</label>
+        </details>
+
+        <details class="card" data-card="scan">
+          <summary><span>Network scan</span><span class="sum-val" id="scan-summary"></span></summary>
+          <div class="card-body">
+            <div class="form-grid narrow">
+              <div class="field"><label>Scan every</label>
+                <div class="select-wrap"><select class="input" id="set-scan-interval">
+                  <option value="5">5 minutes</option><option value="15">15 minutes</option>
+                  <option value="30">30 minutes</option><option value="60">1 hour</option>
+                  <option value="360">6 hours</option><option value="720">12 hours</option>
+                  <option value="1440">24 hours</option>
+                </select></div>
+              </div>
+            </div>
+            <div class="checks">
+              <label class="check"><input type="checkbox" id="set-autoscan"><span></span>Scan the network automatically</label>
+              <label class="check"><input type="checkbox" id="set-scanfail"><span></span>Scan when a device can't be reached</label>
+            </div>
+          </div>
+        </details>
+
+        <details class="card" data-card="cloud">
+          <summary><span>Import from Tuya cloud</span></summary>
+          <div class="card-body">
+            <details class="help">
+              <summary>How do I get these? (one-time setup, about 5 minutes)</summary>
+              <ol>
+                <li>Sign up for free at <a href="#" data-url="https://iot.tuya.com">iot.tuya.com</a>.</li>
+                <li>Cloud → Development → <b>Create Cloud Project</b>. Pick "Smart Home" and the data center for your region.</li>
+                <li>Open the project → Devices → Link App Account → <b>Add App Account</b>, then scan the QR code from the Smart Life app (Me → scan icon, top right).</li>
+                <li>Copy the <b>Access ID</b> and <b>Access Secret</b> from the project's Overview into the boxes below.</li>
+                <li>For "Any device ID": in Smart Life, open a plug → ✎ (top right) → Device Information → <b>Virtual ID</b>.</li>
+              </ol>
+              <p class="muted">Your secret is only used for this import and is never saved. After importing, everything runs locally.</p>
+            </details>
+            <form class="form-grid" id="cloud-form" autocomplete="off">
+              <div class="field"><label>Region</label>
+                <div class="select-wrap"><select class="input" name="region">
+                  <option value="us">Western America</option>
+                  <option value="us-e">Eastern America</option>
+                  <option value="eu">Central Europe</option>
+                  <option value="eu-w">Western Europe</option>
+                  <option value="in">India</option>
+                  <option value="cn">China</option>
+                </select></div>
+              </div>
+              <div class="field"><label>Access ID</label><input class="input" name="access_id" placeholder="Client ID"></div>
+              <div class="field"><label>Access Secret</label><input class="input" name="access_secret" type="password" placeholder="Client secret"></div>
+              <div class="field"><label>Any device ID</label><input class="input" name="device_id" placeholder="Virtual ID of one plug"></div>
+            </form>
+            <div class="actions">
+              <button class="btn primary" id="btn-import">Import devices</button>
+            </div>
+          </div>
+        </details>
         </div>
       </section>
 
       <!-- ============================== CONSOLE -->
       <section class="page" id="page-console">
-        <div class="section-head"><h2>Console</h2></div>
-        <div class="console" id="console"></div>
-        <div class="actions">
-          <button class="btn outline" id="btn-clear-log">Clear</button>
-          <button class="btn primary" id="btn-copy-log">Copy all</button>
+        <div class="section-head"><div class="title"><h2>Console</h2></div></div>
+        <div class="body">
+          <div class="console" id="console"></div>
+          <div class="actions">
+            <button class="btn outline" id="btn-clear-log">Clear</button>
+            <button class="btn primary" id="btn-copy-log">Copy all</button>
+          </div>
         </div>
       </section>
 
@@ -228,10 +258,26 @@
             <div><span>Platform</span><span id="about-platform">—</span></div>
             <div><span>Last checked</span><span id="about-checked">Never</span></div>
           </div>
+          <!-- Updates: the checkbox picks the channel (releases OR pre-releases),
+               the dropdown lists that channel's versions. -->
+          <div class="update-card">
+            <div class="update-row">
+              <div class="field"><label>Version</label>
+                <div class="select-wrap"><select class="input" id="upd-version" disabled></select></div>
+              </div>
+              <label class="check"><input type="checkbox" id="upd-pre"><span></span>Pre-releases</label>
+            </div>
+            <div class="progress" id="upd-progress" hidden>
+              <div class="bar"><i id="upd-bar"></i></div>
+              <span id="upd-progress-text"></span>
+            </div>
+            <p class="upd-note" id="upd-note" hidden></p>
+          </div>
           <div class="row-buttons center">
             <button class="btn outline" id="btn-github">GitHub</button>
-            <button class="btn secondary" id="btn-releases">Release notes</button>
-            <button class="btn primary" id="btn-updates">Check for updates</button>
+            <button class="btn outline" id="btn-releases">Release notes</button>
+            <button class="btn secondary" id="btn-updates">Check for updates</button>
+            <button class="btn primary" id="btn-install" disabled>Install</button>
           </div>
         </div>
       </section>

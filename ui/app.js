@@ -294,7 +294,7 @@ function renderDevices() {
           <button class="btn outline" data-edit="${esc(d.id)}">Edit</button>
         </div>`;
       }).join("")
-    : `<div class="dev-empty">No devices yet. Import them from the Tuya cloud below, or add one manually.</div>`;
+    : `<div class="dev-empty">No devices yet. Import them in Settings → Import from Tuya cloud, or add one manually.</div>`;
 
   const s = cfg.settings;
   const f = $("#cloud-form");
@@ -404,6 +404,7 @@ async function importCloud() {
       f.access_secret.value = "";
       renderAll();
       toast(`Imported: ${r.added} new, ${r.updated} updated. Now finding them on your network…`);
+      showPage("devices"); // the scan results show up there
       await scanNetwork();
     } catch (e) {
       toast(errText(e), true);
@@ -512,6 +513,10 @@ function renderSettings() {
   $("#set-scan-interval").value = String(s.auto_scan_interval ?? 60);
   $("#set-scan-interval").disabled = !s.auto_scan;
   $("#set-scanfail").checked = !!s.scan_on_failure;
+  // Shown on the collapsed card headers.
+  $("#theme-name").textContent = (THEMES.find(([id]) => id === s.theme) || THEMES[0])[1];
+  const every = $("#set-scan-interval").selectedOptions[0]?.textContent || "";
+  $("#scan-summary").textContent = s.auto_scan ? `Every ${every}` : "Off";
   $("#set-dir").value = info.config_dir || "";
 }
 
@@ -559,19 +564,109 @@ async function copyLog() {
 
 /* ================================================================ about */
 
+/* ================================================================ updates
+   Like Stream247: "Pre-releases" picks the channel (unchecked = releases only,
+   checked = pre-releases only) and the dropdown lists that channel. Any
+   version can be installed: update, reinstall or downgrade. */
+
+let updInfo = null;         // last check_updates result
+let installing = false;
+
+const PLATFORM_NAMES = { linux: "Linux", windows: "Windows", android: "Android", macos: "macOS" };
+const platformName = () => PLATFORM_NAMES[info.platform] || info.platform || "this platform";
+const selectedRelease = () => updInfo?.releases.find((r) => r.version === $("#upd-version").value);
+
 async function checkUpdates(quiet) {
   const pill = $("#update-pill");
+  const prerelease = !!cfg.settings.update_prerelease;
+  const channel = prerelease ? "pre-releases" : "releases";
   try {
-    const u = await invoke("check_updates");
-    pill.classList.remove("warn", "bad");
+    const u = await invoke("check_updates", { prerelease });
+    if (prerelease !== !!cfg.settings.update_prerelease) return; // channel switched meanwhile
+    updInfo = u;
+    pill.classList.remove("ok", "warn", "bad");
     pill.classList.add(u.newer ? "warn" : "ok");
-    pill.lastElementChild.textContent = u.newer ? `Update available · ${u.latest}` : `Up to date · v${u.current}`;
-    pill.dataset.url = u.url;
+    pill.lastElementChild.textContent = u.newer
+      ? `Update available · ${u.newest}`
+      : u.ahead ? `Newer than all ${channel} · v${u.current}` : `Up to date · v${u.current}`;
     $("#about-checked").textContent = `Today, ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
-    if (u.newer) toast(`TheTimeVortex SmartHome ${u.latest} is available. See About.`);
-    else if (!quiet) toast("You're on the latest version");
+    renderUpdates(u.newer ? u.newest : null);
+    if (u.newer) toast(`TheTimeVortex SmartHome ${u.newest} is available. See About.`);
+    else if (!quiet) {
+      toast(!u.releases.length ? `No ${channel} published yet`
+        : u.ahead ? `You're on a newer version than all ${channel}` : "You're on the latest version");
+    }
   } catch (e) {
     if (!quiet) toast(errText(e), true);
+  }
+}
+
+// `pick`: version to select (e.g. the newest when an update is available).
+function renderUpdates(pick) {
+  const sel = $("#upd-version");
+  const u = updInfo;
+  const prev = pick || sel.value;
+  if (!u) sel.innerHTML = `<option value="">Press "Check for updates"</option>`;
+  else if (!u.releases.length) sel.innerHTML = `<option value="">No ${u.prerelease ? "pre-releases" : "releases"} yet</option>`;
+  else {
+    sel.innerHTML = u.releases.map((r, i) =>
+      `<option value="${esc(r.version)}">${esc(r.version)}${i === 0 ? " · newest" : ""}${r.relation === "same" ? " · installed" : ""}</option>`).join("");
+    if (u.releases.some((r) => r.version === prev)) sel.value = prev;
+  }
+  sel.disabled = installing || !u?.releases.length;
+  renderInstallButton();
+}
+
+function renderInstallButton() {
+  if (installing) return; // the button is showing a spinner
+  const r = selectedRelease();
+  const b = $("#btn-install");
+  b.textContent = !r ? "Install" : r.relation === "same" ? "Reinstall" : r.relation === "older" ? "Downgrade" : "Install update";
+  let why = "";
+  if (updInfo && !updInfo.can_install) why = updInfo.install_note;
+  else if (r && !r.asset_url) why = `${r.version} has no download for ${platformName()}.`;
+  b.disabled = !r || !!why;
+  $("#upd-note").textContent = why;
+  $("#upd-note").hidden = !why;
+}
+
+function showProgress(done, total) {
+  $("#upd-progress").hidden = false;
+  const mb = (n) => (n / 1048576).toFixed(1);
+  $("#upd-bar").style.width = total ? `${Math.min(100, (done * 100) / total)}%` : "0";
+  $("#upd-progress-text").textContent =
+    total && done >= total ? (info.platform === "android" ? "Opening the installer…" : "Installing and restarting…")
+    : total ? `Downloading… ${mb(done)} of ${mb(total)} MB`
+    : done ? `Downloading… ${mb(done)} MB` : "Starting download…";
+}
+
+async function installSelected() {
+  const r = selectedRelease();
+  if (!r || installing) return;
+  const verb = r.relation === "same" ? "Reinstall" : r.relation === "older" ? "Downgrade to" : "Install";
+  const after = info.platform === "android"
+    ? "Android will ask you to confirm the install."
+    : "The app restarts when it's done.";
+  if (!(await confirmBox(`${verb} ${r.version}?`, `Downloads ${r.asset_name} from GitHub. ${after}`, verb.split(" ")[0]))) return;
+
+  installing = true;
+  const btn = $("#btn-install");
+  btn.disabled = true;
+  btn.innerHTML = `<span class="spin"></span>Installing`;
+  $("#upd-version").disabled = true;
+  $("#upd-pre").disabled = true;
+  showProgress(0, 0);
+  try {
+    // Desktop: the app restarts and this never returns. Android: returns
+    // once the system installer is open.
+    toast(await invoke("install_update", { version: r.version, prerelease: updInfo.prerelease }));
+  } catch (e) {
+    toast(errText(e), true);
+  } finally {
+    installing = false;
+    $("#upd-pre").disabled = false;
+    $("#upd-progress").hidden = true;
+    renderUpdates();
   }
 }
 
@@ -579,8 +674,8 @@ function renderAbout() {
   $("#ver").textContent = `v${info.version}`;
   const pill = $("#update-pill");
   if (!pill.classList.contains("ok") && !pill.classList.contains("warn")) pill.lastElementChild.textContent = `v${info.version}`;
-  const names = { linux: "Linux", windows: "Windows", android: "Android", macos: "macOS" };
-  $("#about-platform").textContent = names[info.platform] || info.platform || "—";
+  $("#about-platform").textContent = info.platform ? platformName() : "—";
+  $("#upd-pre").checked = !!cfg.settings.update_prerelease;
   $("#btn-scan-share").hidden = !isMobile();
 }
 
@@ -654,7 +749,15 @@ function wire() {
     $("#editor").ip.value = b.dataset.addIp;
   });
 
-  // Settings
+  // Settings: remember which collapsible cards are open (this install only).
+  const openCards = JSON.parse(localStorage.getItem("settings-open") || "null");
+  $$("#page-settings details.card").forEach((d) => {
+    if (openCards) d.open = openCards.includes(d.dataset.card);
+    d.addEventListener("toggle", () => {
+      const open = $$("#page-settings details.card").filter((x) => x.open).map((x) => x.dataset.card);
+      localStorage.setItem("settings-open", JSON.stringify(open));
+    });
+  });
   $("#theme-grid").addEventListener("click", (e) => {
     const s = e.target.closest("[data-pick]");
     if (s) saveSettings({ theme: s.dataset.pick });
@@ -674,8 +777,17 @@ function wire() {
 
   // About
   $("#btn-github").onclick = () => openUrl(`https://github.com/${info.repo}`);
-  $("#btn-releases").onclick = () => openUrl($("#update-pill").dataset.url || `https://github.com/${info.repo}/releases`);
+  $("#btn-releases").onclick = () => openUrl(selectedRelease()?.url || updInfo?.releases_url || `https://github.com/${info.repo}/releases`);
   $("#btn-updates").onclick = (e) => withSpinner(e.currentTarget, () => checkUpdates(false));
+  $("#btn-install").onclick = installSelected;
+  $("#upd-version").onchange = renderInstallButton;
+  $("#upd-pre").onchange = async (e) => {
+    await saveSettings({ update_prerelease: e.target.checked });
+    updInfo = null; // the list belongs to the other channel now
+    renderUpdates();
+    await withSpinner($("#btn-updates"), () => checkUpdates(false));
+  };
+  if (TAURI?.event) TAURI.event.listen("update-progress", (e) => { if (installing) showProgress(e.payload.done, e.payload.total); });
 
   // Keep "Last refresh" ticking; refresh when the app comes back to the foreground.
   setInterval(() => ($("#st-refresh").textContent = ago(lastRefresh)), 15000);
@@ -699,6 +811,7 @@ async function init() {
   renderAll();
   scheduleRefresh();
   scheduleScan();
+  renderUpdates();
   if (cfg.settings.refresh_on_launch) refreshAll();
   if (cfg.settings.check_updates_on_launch) checkUpdates(true);
 }
@@ -717,7 +830,7 @@ function demoInvoke(cmd, args = {}) {
         { id: "eb9f8e7d6c5b4a3f2e1d0c", name: "Space Heater", key: "abcdefghijklmnop", ip: "10.0.0.59", version: "3.4", switch_dp: "" },
         { id: "ebffeeddccbbaa99887766", name: "Fish Tank", key: "", ip: "", version: "auto", switch_dp: "" },
       ],
-      settings: { theme: "amethyst", refresh_interval: 30, refresh_on_launch: true, confirm_all_off: true, show_details: true, check_updates_on_launch: false, auto_scan: false, auto_scan_interval: 60, scan_on_failure: true, cloud_region: "us", cloud_access_id: "" },
+      settings: { theme: "amethyst", refresh_interval: 30, refresh_on_launch: true, confirm_all_off: true, show_details: true, check_updates_on_launch: false, update_prerelease: false, auto_scan: false, auto_scan_interval: 60, scan_on_failure: true, cloud_region: "us", cloud_access_id: "" },
     },
     on: { eb1a2b3c4d5e6f7a8b9c0d: true, eb9f8e7d6c5b4a3f2e1d0c: false },
     logs: [
@@ -742,7 +855,15 @@ function demoInvoke(cmd, args = {}) {
     case "set_power": D.on[args.id] = args.on; return wait(400).then(() => st(args.id));
     case "get_logs": return Promise.resolve(clone(D.logs));
     case "clear_logs": D.logs = []; return Promise.resolve();
-    case "check_updates": return wait(500).then(() => ({ current: "0.1.0", latest: "v0.1.0", newer: false, url: "" }));
+    case "check_updates": {
+      const rel = (version, relation, pre) => ({ version, name: version, date: "", url: "", relation, asset_name: `TheTimeVortex-SmartHome-${version}-x86_64.AppImage`, asset_url: "https://example.invalid/demo" });
+      const releases = args.prerelease
+        ? [rel("0.2.0-alpha1", "newer"), rel("0.1.0-alpha1", "older")]
+        : [rel("0.1.0", "same")];
+      return wait(500).then(() => ({ current: "0.1.0", prerelease: args.prerelease, releases, newest: releases[0].version,
+        newer: releases[0].relation === "newer", ahead: false, can_install: true, install_note: "", releases_url: "" }));
+    }
+    case "install_update": return wait(1200).then(() => Promise.reject("Demo mode: installing needs the real app"));
     case "save_device": {
       const i = D.cfg.devices.findIndex((x) => x.id === (args.originalId ?? args.device.id));
       if (i >= 0) D.cfg.devices[i] = args.device; else D.cfg.devices.push(args.device);

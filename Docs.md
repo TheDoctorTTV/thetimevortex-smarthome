@@ -15,16 +15,32 @@ every platform. CSS rearranges it based on the screen width:
   and the active item is an accent pill. On mobile it's fixed to the bottom,
   and the active item's icon sits in a small accent pill. The brand is hidden
   on mobile. `showPage()` in `app.js` switches pages.
-- **Home.** Modeled on the Smart Life home screen: a large page title with a
-  round refresh button, then a grid of tiles.
+- **Page layout.** Every page starts with a `.section-head`, a 3-column grid:
+  the title (and any status pill) is centered in `.title`, and page actions
+  such as Home's refresh button sit in `.head-end` in the top-right corner.
+  Everything below goes in a `.body` column (max 880 px), centered.
+- **Home.** Modeled on the Smart Life home screen: a centered title with the
+  refresh button in the top-right corner, then a centered grid of tiles.
   - The first tile is the **summary** (plugs on, power draw, status, last
     refresh). It's tinted with the theme accent.
   - Each plug gets a tile with an outlet badge (top left), a power button
     (top right), and the name and state at the bottom.
   - `#plug-grid` uses `display: contents`, so the plug tiles share one grid
     with the summary tile (`#tiles`).
-  - **All off / All on** sit below the grid and are hidden when there are no
-    devices.
+  - Tiles are a fixed 200 px wide (`justify-content: center`), so a few plugs
+    sit in the middle instead of filling the left side. On mobile, tiles are
+    two per row at full width.
+  - **All off / All on** sit centered below the grid and are hidden when
+    there are no devices.
+- **Devices.** The device list, Scan network / Add manually, and sharing.
+- **Settings.** Each section is a collapsible `<details class="card">`:
+  Theme, General, Network scan, and Import from Tuya cloud. The collapsed
+  header shows the current value where it helps (theme name, scan interval).
+  Which cards are open is kept in `localStorage` (`settings-open`). It's
+  specific to each install and isn't saved to the config file. The cloud import
+  lives here and not on its own tab: it's a one-time setup, and a sixth tab
+  would crowd the mobile bottom bar. After an import, the app switches to
+  Devices and runs a scan there.
 - **Themes.** All colors come from the 10 theme variables (`--bg`, `--deep`,
   `--accent`, `--accent2`, `--tile`), so every new element follows the
   selected theme.
@@ -129,6 +145,61 @@ How it runs (all in `ui/app.js`):
 
 Only refreshes trigger scan-on-failure. A failed on/off tap doesn't, but the
 next refresh will.
+
+## App updates
+
+Updates come from the GitHub releases of `REPO` (in `src-tauri/src/lib.rs`).
+The code is in `src-tauri/src/updates.rs`, and the UI is on the About tab.
+It works like Stream247's updater.
+
+**Channels.** The **Pre-releases** checkbox (`update_prerelease` in the config)
+picks one channel:
+
+| Checkbox  | Dropdown lists                         |
+|-----------|----------------------------------------|
+| Unchecked | Releases only (not marked pre-release) |
+| Checked   | Pre-releases only                      |
+
+Drafts are never listed. The dropdown is newest first and marks the newest
+and the installed version. Any version in it can be installed: **Install
+update**, **Reinstall** (same version) or **Downgrade** (older).
+
+**Version order** (`updates::compare`): the leading `v` is ignored, the numbers
+are compared first, and a version without a suffix beats the same version
+with one. Suffixes compare piece by piece, letters and numbers separately:
+`0.1.0` > `0.1.0-beta1` > `0.1.0-alpha10` > `0.1.0-alpha2`. The running
+version is `version` in `src-tauri/Cargo.toml`.
+
+**Release files.** Each release needs one file per platform, matched by its
+ending:
+
+| Platform | File       | Install                                                                 |
+|----------|------------|-------------------------------------------------------------------------|
+| Linux    | `.AppImage` | Replaces the running AppImage (the `APPIMAGE` path) and restarts. Only works when running the AppImage. |
+| Windows  | `.exe`     | Renames the running exe to `<exe>.old`, moves the new one in, restarts. The next launch deletes `.old`. |
+| Android  | `.apk`     | Saves to the cache folder and opens Android's installer (`ApkInstallerPlugin.kt`). |
+
+If a release has AppImages for more than one CPU, the one naming this CPU
+(`x86_64`, `aarch64`) is used.
+
+**Safety checks.** The download address always comes from GitHub's API, and it
+must start with `https://github.com/<REPO>/releases/download/`; the page can't
+supply its own. The file downloads next to the target (`*.update-part`), and its
+first bytes must match the platform (`ELF`, `MZ` or `PK`) before it replaces
+anything. A failed download or swap leaves the current app untouched. Progress
+is sent to the page as `update-progress` events.
+
+**Android specifics.**
+- `REQUEST_INSTALL_PACKAGES` in `AndroidManifest.xml` lets the app open the
+  installer. The first time, Android asks the user to allow "Install unknown
+  apps" for this app. The app opens that setting, and the user presses Install
+  again.
+- The apk must be signed with the same keystore as the installed app, or
+  Android refuses it.
+- Android won't install an apk whose `versionCode` is lower than the
+  installed one, so downgrades usually fail there.
+- `ApkInstallerPlugin` is created by class name from Rust, so
+  `app/proguard-rules.pro` keeps it from being removed by R8 in release builds.
 
 ## Sharing devices between installs
 

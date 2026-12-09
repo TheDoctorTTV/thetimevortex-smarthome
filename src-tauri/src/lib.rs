@@ -5,6 +5,7 @@ mod config;
 mod scan;
 mod share;
 mod tuya;
+mod updates;
 
 use config::{Config, Device, Settings};
 use serde::Serialize;
@@ -433,54 +434,17 @@ fn clear_logs() {
     logger::clear();
 }
 
-#[derive(Serialize)]
-struct UpdateInfo {
-    current: String,
-    latest: String,
-    newer: bool,
-    url: String,
-}
-
-fn version_tuple(v: &str) -> Vec<u64> {
-    v.trim()
-        .trim_start_matches(['v', 'V'])
-        .split(['.', '-'])
-        .map(|p| p.parse().unwrap_or(0))
-        .collect()
-}
-
+/// Lists one update channel (releases or pre-releases) from GitHub.
 #[tauri::command]
-async fn check_updates() -> Result<UpdateInfo, String> {
-    let current = env!("CARGO_PKG_VERSION").to_string();
-    let http = reqwest::Client::builder()
-        .timeout(Duration::from_secs(10))
-        .user_agent(concat!("TheTimeVortex-SmartHome/", env!("CARGO_PKG_VERSION")))
-        .build()
-        .map_err(|e| e.to_string())?;
-    let resp = http
-        .get(format!("https://api.github.com/repos/{REPO}/releases/latest"))
-        .send()
-        .await
-        .map_err(|e| format!("Couldn't reach GitHub: {e}"))?;
-    if resp.status() == reqwest::StatusCode::NOT_FOUND {
-        info!("Update check: no releases published yet");
-        return Ok(UpdateInfo {
-            latest: current.clone(),
-            current,
-            newer: false,
-            url: format!("https://github.com/{REPO}/releases"),
-        });
-    }
-    let body: Value = resp.json().await.map_err(|e| e.to_string())?;
-    let latest = body.get("tag_name").and_then(Value::as_str).unwrap_or("").to_string();
-    let url = body
-        .get("html_url")
-        .and_then(Value::as_str)
-        .map(str::to_string)
-        .unwrap_or_else(|| format!("https://github.com/{REPO}/releases"));
-    let newer = version_tuple(&latest) > version_tuple(&current);
-    info!("Update check: latest release is {latest}{}", if newer { " (update available)" } else { "" });
-    Ok(UpdateInfo { current, latest, newer, url })
+async fn check_updates(app: tauri::AppHandle, prerelease: bool) -> Result<updates::UpdateInfo, String> {
+    updates::check(&app, prerelease).await
+}
+
+/// Downloads and installs a version from the channel. On desktop the app
+/// restarts; on Android this returns once the system installer is open.
+#[tauri::command]
+async fn install_update(app: tauri::AppHandle, version: String, prerelease: bool) -> Result<String, String> {
+    updates::install(&app, &version, prerelease).await
 }
 
 #[tauri::command]
@@ -564,6 +528,9 @@ pub fn run() {
     // The QR scanner uses the camera, which only phones have.
     #[cfg(mobile)]
     let builder = builder.plugin(tauri_plugin_barcode_scanner::init());
+    // Opens Android's package installer for in-app updates.
+    #[cfg(target_os = "android")]
+    let builder = builder.plugin(updates::android_plugin());
     builder
         .setup(|app| {
             let dir = app.path().app_config_dir()?;
@@ -574,6 +541,7 @@ pub fn run() {
                 info!("Copied your settings and devices from the old Switchboard folder");
             }
             info!("Loaded {} device(s)", cfg.devices.len());
+            updates::cleanup_after_update(app.handle());
             app.manage(AppState {
                 dir,
                 cfg: Mutex::new(cfg),
@@ -594,6 +562,7 @@ pub fn run() {
             get_logs,
             clear_logs,
             check_updates,
+            install_update,
             app_info,
             share_code,
             preview_share,

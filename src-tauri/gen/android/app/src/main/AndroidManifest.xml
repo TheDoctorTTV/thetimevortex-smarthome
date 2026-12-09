@@ -4,6 +4,9 @@
     <!-- Android 17+: needed to reach the plugs on the Wi-Fi (scan + on/off).
          Asked for at runtime in MainActivity.kt. -->
     <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
+    <!-- In-app updates: lets the app open Android's installer for a downloaded
+         apk (ApkInstallerPlugin.kt). The user still confirms every install. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!-- AndroidTV support -->
     <uses-feature android:name="android.software.leanback" android:required="false" />
