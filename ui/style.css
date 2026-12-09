@@ -78,14 +78,29 @@ body::before {
 .brand-name { font-size: 15px; font-weight: 600; line-height: 1.2; }
 .ver { font-size: 11px; color: var(--muted); }
 
-.tabs { display: flex; flex-direction: column; gap: 6px; }
+.tabs { display: flex; flex-direction: column; gap: 6px; position: relative; }
 .nav-item {
+  position: relative; z-index: 1;
   display: flex; align-items: center; gap: 12px; height: 40px; padding: 0 14px;
   border: 0; border-radius: var(--radius); background: transparent; color: var(--muted);
-  font-size: 13.5px; cursor: pointer; text-align: left; transition: background .15s, color .15s;
+  font-size: 13.5px; cursor: pointer; text-align: left; transition: background .15s, color .25s;
 }
 .nav-item:hover { background: rgba(255,255,255,.06); color: var(--text); }
-.nav-item.active { background: var(--accent); color: #fff; box-shadow: var(--shadow); }
+/* The active tab has no background of its own: the shared .nav-ind pill
+   sits behind it, so it can slide from tab to tab. */
+.nav-item.active, .nav-item.active:hover { background: transparent; color: #fff; }
+/* Sliding accent pill. app.js sets left/top/width/height to cover the active
+   tab (on mobile, only its icon) and animates between tabs. Hidden until
+   it has been placed the first time. */
+.nav-ind {
+  position: absolute; left: 0; top: 0; width: 0; height: 0; z-index: 0;
+  border-radius: var(--radius); background: var(--accent); box-shadow: var(--shadow);
+  pointer-events: none; opacity: 0; transition: opacity .2s;
+}
+.nav-ind.ready { opacity: 1; }
+/* The newly active tab's icon gives a small bounce as the pill arrives. */
+.nav-item.pop .ni-icon svg { animation: ni-pop .45s cubic-bezier(.3,1.6,.5,1); }
+@keyframes ni-pop { 0% { transform: scale(.8); } 60% { transform: scale(1.12); } 100% { transform: none; } }
 .ni-icon { display: grid; place-items: center; }
 .ni-icon svg { width: 20px; height: 20px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 
@@ -102,6 +117,11 @@ body::before {
 main { flex: 1; min-width: 0; padding: 34px 48px 40px; }
 .page { display: none; animation: fade .18s ease; }
 .page.active { display: block; }
+/* Page expanding out of a button (expandPage in app.js): pulled out of the
+   flow over <main> while its circle grows; the page it covers stays shown
+   underneath with .leaving. Box, padding and clip-path come from JS. */
+.page.expanding { position: fixed; z-index: 5; overflow: hidden; background: var(--bg); animation: none; }
+.page.leaving { display: block; animation: none; transform-origin: 50% 30%; }
 @keyframes fade { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
 
 /* Page header: title (and status pill) centered, page actions in the top-right
@@ -119,10 +139,15 @@ main { flex: 1; min-width: 0; padding: 34px 48px 40px; }
 /* Page content sits in a centered column. */
 .body { max-width: 880px; margin: 0 auto; }
 
-/* round icon button (Home refresh), like the "+" in Smart Life's header */
+/* round icon button (Home refresh), like the "+" in Smart Life's header.
+   Tinted with the accent and ringed by a faint inset line so it stands out
+   from --bg on every theme (plain --tile was nearly the same color). The
+   ring is an inset shadow, not a border, so the button's size doesn't change. */
 .icon-btn {
   width: 42px; height: 42px; border-radius: 50%; border: 0; flex: none; cursor: pointer;
-  background: var(--tile); color: #fff; display: grid; place-items: center; box-shadow: var(--shadow);
+  background: color-mix(in srgb, var(--accent) 32%, var(--tile)); color: #fff;
+  display: grid; place-items: center;
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,.16), var(--shadow);
   transition: filter .15s, transform .1s;
 }
 .icon-btn:hover { filter: brightness(1.2); }
@@ -182,8 +207,43 @@ main { flex: 1; min-width: 0; padding: 34px 48px 40px; }
 .input[readonly] { background: var(--tile); color: var(--muted); }
 .select-wrap { position: relative; }
 .select-wrap select { appearance: none; -webkit-appearance: none; padding-right: 30px; cursor: pointer; }
-.select-wrap::after { content: "▾"; position: absolute; right: 13px; top: 50%; transform: translateY(-50%); font-size: 10px; pointer-events: none; }
+.select-wrap::after { content: "▾"; position: absolute; right: 13px; top: 50%; transform: translateY(-50%); font-size: 10px; pointer-events: none; transition: transform .25s cubic-bezier(.2,.9,.25,1); }
 select option { background: var(--deep); }
+
+/* Custom dropdowns (enhanceSelect in app.js). The real <select> stays,
+   invisible and untouchable, under the .dd-btn that replaces it. */
+.select-wrap.dd select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; pointer-events: none; }
+.select-wrap.open::after { transform: translateY(-50%) rotate(180deg); }
+.dd-btn {
+  display: block; text-align: left; padding-right: 30px; cursor: pointer; color: #fff;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: filter .15s, opacity .15s;
+}
+.dd-btn:hover:not(:disabled) { filter: brightness(1.12); }
+.dd-btn.placeholder { color: rgba(255,255,255,.6); }
+.dd-btn:disabled { cursor: default; opacity: .55; }
+/* The menu: frosted like the bars, above modals (20). */
+.dd-menu {
+  position: fixed; z-index: 30; overflow-y: auto; overscroll-behavior: contain;
+  padding: 5px; border-radius: 16px; border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--deep) 88%, transparent);
+  -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
+  box-shadow: 0 12px 32px rgba(0,0,0,.45); font-size: 12.5px;
+}
+.dd-opt {
+  display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 14px 0 10px;
+  border-radius: var(--radius); cursor: pointer; white-space: nowrap; color: rgba(255,255,255,.82);
+  transition: background .12s, color .12s;
+}
+/* Check mark slot: drawn only for the selected option, but always takes
+   its space so every label lines up. */
+.dd-opt::before {
+  content: ""; flex: none; width: 4px; height: 8px; margin: 0 5px 2px 3px;
+  border: solid transparent; border-width: 0 2px 2px 0; transform: rotate(45deg);
+}
+.dd-opt.active { background: rgba(255,255,255,.09); color: #fff; }
+.dd-opt.sel { background: var(--accent); color: #fff; }
+.dd-opt.sel.active { filter: brightness(1.1); }
+.dd-opt.sel::before { border-color: #fff; }
 .input-wrap { position: relative; }
 .input-wrap .input { padding-right: 38px; }
 .eye { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); border: 0; background: none; cursor: pointer; opacity: .7; font-size: 13px; }
@@ -353,9 +413,12 @@ html.scanning .app, html.scanning .modal, html.scanning body::before { visibilit
 .card > summary::-webkit-details-marker { display: none; }
 .card > summary::after {
   content: ""; width: 7px; height: 7px; margin-left: 4px; border: solid var(--muted); border-width: 0 2px 2px 0; flex: none;
-  transform: rotate(45deg) translateY(-2px); transition: transform .15s;
+  transform: rotate(45deg) translateY(-2px); transition: transform .3s cubic-bezier(.2,.8,.2,1);
 }
 .card[open] > summary::after { transform: rotate(225deg) translate(-2px, 0); }
+/* While animateDetails() closes a card it's still [open], so turn the
+   arrow back now instead of when the card has finished closing. */
+.card.closing > summary::after { transform: rotate(45deg) translateY(-2px); }
 .card > summary:hover::after { border-color: #fff; }
 .card .sum-val { font-weight: 400; font-size: 12px; color: var(--muted); }
 .card-body { padding: 2px 18px 18px; }
@@ -418,6 +481,14 @@ html.scanning .app, html.scanning .modal, html.scanning body::before { visibilit
 
 /* ------------------------------------------------------------ modal / toast */
 .modal { position: fixed; inset: 0; background: rgba(0,0,0,.5); display: grid; place-items: center; z-index: 20; padding: 20px; }
+/* The box that travels between a tile/button and its pop-up (morphOpen /
+   morphClose in app.js). Position, size, radius and color are animated
+   from JS. The card sits above it, so it covers the ghost as it fades in. */
+.morph-ghost {
+  position: fixed; z-index: 0; pointer-events: none;
+  border: 1px solid var(--line); box-shadow: 0 12px 40px rgba(0,0,0,.5);
+}
+.modal > .modal-card { position: relative; z-index: 1; }
 .modal-card { background: var(--bg); border: 1px solid var(--line); border-radius: 16px; padding: 22px 22px 18px; width: min(380px, 100%); box-shadow: 0 12px 40px rgba(0,0,0,.5); }
 .modal-card h3 { margin: 0 0 8px; font-size: 16px; }
 .modal-card p { margin: 0; color: var(--muted); font-size: 13px; }
@@ -441,6 +512,10 @@ html.scanning .app, html.scanning .modal, html.scanning body::before { visibilit
     position: fixed; left: 0; right: 0; bottom: 0; top: auto; width: auto; height: auto; z-index: 10;
     flex-direction: row; padding: 6px 6px calc(6px + env(safe-area-inset-bottom));
     border-right: 0; border-top: 1px solid var(--line);
+    /* Same frosted glass as the status bar strip (body::before): see-through
+       --bg plus a blur, so tiles scrolling under the bar are blurred. */
+    background: color-mix(in srgb, var(--bg) 65%, transparent);
+    -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
   }
   .brand { display: none; }
   .tabs { flex-direction: row; flex: 1; gap: 0; }
@@ -449,10 +524,9 @@ html.scanning .app, html.scanning .modal, html.scanning body::before { visibilit
     font-size: 11px; text-align: center;
   }
   .nav-item:hover { background: transparent; }
-  .nav-item.active { background: transparent; box-shadow: none; color: #fff; }
-  /* active icon sits in a small accent pill (Material-style) */
-  .ni-icon { width: 54px; height: 30px; border-radius: var(--radius); transition: background .15s; }
-  .nav-item.active .ni-icon { background: var(--accent); }
+  /* active icon sits in a small accent pill (Material-style): .nav-ind is
+     sized to the .ni-icon box here instead of the whole tab */
+  .ni-icon { width: 54px; height: 30px; border-radius: var(--radius); }
 
   .section-head h2 { font-size: 26px; }
   .section-head .head-start, .section-head .head-end { gap: 8px; }

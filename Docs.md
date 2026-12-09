@@ -13,16 +13,62 @@ every platform. CSS rearranges it based on the screen width:
 - **Navigation.** `.nav` holds the brand and the `.nav-item` tabs: Home,
   About and, once unlocked, Debug (see [Debug tab](#debug-tab)). On desktop it's a sticky sidebar, and the active item is
   an accent pill. On mobile it's fixed to the bottom, and the active item's
-  icon sits in a small accent pill. The brand is hidden on mobile.
+  icon sits in a small accent pill. The brand is hidden on mobile. The
+  mobile bar uses the same frosted glass as the [status bar
+  scrim](#ui-layout) (`--bg` at 65 % plus `backdrop-filter: blur(12px)`), so
+  content scrolling under it is blurred. The background has to stay
+  see-through: on a solid color the blur has nothing to show.
+- **Nav pill animation.** The active tab has no background of its own. One
+  shared pill, `#nav-ind` (`.nav-ind`, first child of `.tabs`), sits behind
+  the tabs. `moveNavIndicator()` in `app.js` sizes it to the active tab on
+  desktop, or to the tab's `.ni-icon` on mobile. When the tab changes, it
+  animates `left/top/width/height` with the Web Animations API in 480 ms. At
+  the 42 % keyframe the edge facing the new tab has already gone 85 % of the
+  way and the back edge only 30 %, so the pill stretches toward the new tab
+  and thins slightly. It then catches up with a small overshoot
+  (`cubic-bezier(.3,1.35,.55,1)`), and the new tab's icon bounces (`.pop`).
+  The animation starts from the pill's current box, so tapping again while
+  it's still moving doesn't make it jump. A `ResizeObserver` on `.tabs` and
+  every tab puts the pill back in place, without animating, when sizes
+  change. That covers start-up, resizing the window, switching between
+  sidebar and bottom bar, and the Debug tab appearing. If the user has
+  reduced motion turned on (`prefers-reduced-motion`), the pill jumps
+  instead of animating. Opening Settings from About doesn't move it,
+  because About stays the active tab.
   `showPage()` in `app.js` switches pages.
 - **Pages without a tab.** Settings has no tab. It opens from the ⚙ button in
   About's top-right corner, and its ← button goes back. `PARENT_TAB` in
   `app.js` maps it to `about`, so the About tab stays highlighted while
   Settings is open. Any element with `data-goto="<page>"` opens that page.
+- **Page expand animation.** A `data-goto` button passes itself to
+  `showPage(name, from)`, and `expandPage()` grows the new page out of it as
+  a circle (`clip-path: circle()`, 560 ms) over the old page. The old page
+  sinks to 97 % and dims while it's covered. So ⚙ expands into Settings,
+  and Settings' ← expands into About. Tab taps don't pass a button and keep
+  the plain fade.
+  - The old page has to stay visible underneath, so while the animation
+    runs the new page is `.expanding`: `position: fixed` exactly over
+    `<main>`, with the same box and padding (its content is already where
+    it will end up) and the theme background. The old page is `.leaving`
+    (kept displayed).
+  - At the end both go back to normal flow and nothing moves. z-index 5
+    keeps it under the mobile tab bar.
+  - The button is measured at the start of `showPage`, because once its
+    page is hidden it has no box.
+  - The circle uses `clip-path`, which only hides parts of the page and
+    never stretches it, so text stays sharp the whole way.
+  - Picking another page mid-animation ends the running one first
+    (`endPageExpand`). If the user has reduced motion turned on, the page
+    switches instantly.
 - **Page layout.** Every page starts with a `.section-head`, a 3-column grid:
   `.head-start` (top-left), the title and any status pill centered in
   `.title`, and `.head-end` (top-right). Everything below goes in a `.body`
   column (max 880 px), centered. About has only the ⚙ in `.head-end`, no title.
+- **Header icon buttons** (`.icon-btn`: ✎, ↻, ＋, ⚙, ←) are filled with the
+  accent mixed 32 % into `--tile`, with a faint white ring (an inset
+  `box-shadow`, so the size doesn't change). Plain `--tile` was almost the
+  same color as `--bg` and the buttons disappeared. While active (✎ in edit
+  mode) they're full `--accent`.
 - **Home.** Home is also where devices are managed. There is no separate
   Devices page, because it showed the same list.
   - Header: ✎ edit mode (top left), the title with the online pill, then
@@ -60,6 +106,49 @@ every platform. CSS rearranges it based on the screen width:
   (`settings-open`). It's specific to each install and isn't saved to the
   config file. After a cloud import, the app switches to Home, opens the Add
   devices sheet and runs a scan there.
+- **Collapsible animation.** Every `details.card` (Settings, Debug) and
+  `details.help` slides open and shut. `animateDetails()` in `app.js` takes
+  over the summary click, because a `<details>` toggles instantly and CSS
+  can't animate to `height: auto` in WebKitGTK.
+  - Opening sets `open` first, then animates the element's height from closed
+    to full.
+  - Closing animates down to the summary's height and only clears `open` at
+    the end. The `.closing` class turns the arrow back right away.
+  - The content fades and slides 6 px as it goes.
+  - The duration grows with the height change, from 240 to 460 ms.
+  - Clicking mid-animation reverses from the current height.
+  - If the user has reduced motion turned on, the normal instant toggle is
+    left alone.
+  - The `toggle` event still fires, so remembering which cards are open
+    (`settings-open`) works as before.
+- **Dropdowns.** No dropdown uses the system's own style. `enhanceSelect()`
+  in `app.js` gives every `<select>` inside a `.select-wrap` a themed
+  `.dd-btn` and a `.dd-menu` pop-up. The menu is frosted, the picked option
+  sits in an accent pill with a ✓, and the ▾ turns over while it's open.
+  - **The real select is the source of truth.** It stays in the page,
+    invisible (`opacity: 0`, no pointer events, `tabindex=-1`). The rest of
+    the app still sets `.value`, fills it with `innerHTML` and listens for
+    `change`, with no changes needed.
+  - **Keeping the button's text in step.** That select's own
+    `value`/`selectedIndex` setters are wrapped to refresh it, and a
+    `MutationObserver` catches new options and `disabled`. A new `<select>`
+    only needs to be inside a `.select-wrap` to get the same treatment.
+  - **Picking an option** sets `option.selected` and fires `input` and
+    `change`, like the system dropdown. Disabled options (like the editor's
+    "Choose…") aren't listed, and show greyed in the button while selected.
+  - **The menu** is rebuilt from the options each time it opens, so lists
+    filled later (protocols, versions) are always current. It's added to
+    `<body>` with `position: fixed` and z-index 30, so a scrolling sheet
+    can't clip it and it shows above modals. It opens below the button, or
+    above if there's more room there.
+  - **Animation.** The menu unfolds from the button's edge
+    (`clip-path: inset()`, 240 ms) and fades out in 130 ms. With reduced
+    motion turned on it simply appears and disappears.
+  - **Closing and keys.** ↓/↑ open it and move, Home/End jump, Enter/Space
+    pick, Esc closes, and Tab closes and moves on. Tapping outside,
+    scrolling the page or resizing closes it.
+  - The select stays focusable so the editor's required **Protocol** can
+    still show the browser's "please select" message.
 - **Themes.** All colors come from the 10 theme variables (`--bg`, `--deep`,
   `--accent`, `--accent2`, `--tile`), so every new element follows the
   selected theme.
@@ -247,11 +336,46 @@ all** (see [Scanning](#scanning)).
 - The tested bulbs (KL125(US), firmware 1.1.1) answer the old protocol
   without any login.
 
+## Morph pop-ups
+
+`morphOpen(modal, selector)` and `morphClose(modal)` in `app.js` make a
+`.modal` grow out of whatever opened it, and shrink back into it. The light
+panel uses them with its tile, and the release notes dialog with the
+**Release notes** button (`#btn-releases`). A source's corner radius is
+clamped to half its height before animating, so a pill button's 999px
+radius rounds off smoothly into the card's 16px instead of staying a pill
+until the last few frames.
+
+```
+open:  tile box ──ghost grows (440 ms)──▶ card box     card fades in over the 2nd half
+close: card box ──ghost shrinks (360 ms)─▶ tile box    card fades out in the 1st third
+```
+
+- **Ghost, not the card.** Scaling the card would stretch its text and
+  squash its corners. Instead, a contentless `.morph-ghost` animates its
+  `left/top/width/height`, corner radius and background from the source's
+  box to the card's box. The real card never moves, it only fades. The
+  card fades in from 50 % of the open, when the ghost is within a few px of
+  it. Starting earlier shows two boxes at once.
+- **Source as a selector.** Home redraws its tiles (`innerHTML`) on every
+  status change, so a stored element can be gone by the time the panel
+  closes. The selector is looked up again on close. While the pop-up is
+  open, the source is hidden by a `<style id="morph-hide">` rule, which
+  also survives redraws, so it looks lifted out of the page.
+- **Fallbacks.** If the source is missing or off screen, the card just
+  fades and scales in place. If the user has reduced motion turned on,
+  the pop-up shows and hides with no animation.
+- **Fast taps.** A new open or close cancels a running morph first
+  (`stopMorph`), so open→close→open never leaves a ghost or a hidden tile
+  behind.
+- The backdrop's dimming fades in and out with it.
+
 ## Light panel
 
 Lights (Kasa bulbs and strips so far) report a `light` object in their
 `DeviceStatus`, and tapping their tile opens a panel (`#light-modal`,
-`renderLightPanel` in `app.js`):
+`renderLightPanel` in `app.js`). The panel grows out of the tile and shrinks
+back into it (see [Morph pop-ups](#morph-pop-ups)):
 
 | Control | Shown when | Sends (`set_light`) |
 |---|---|---|
@@ -439,7 +563,9 @@ and the installed version. Any version in it can be installed: **Install
 update**, **Reinstall** (same version) or **Downgrade** (older).
 
 **Release notes.** The **Release notes** button opens a dialog in the app
-(not the browser) with the notes of the version picked in the dropdown. If no
+(not the browser) with the notes of the version picked in the dropdown. The
+dialog grows out of the button and shrinks back into it ([Morph
+pop-ups](#morph-pop-ups)). If no
 update check has run yet, it runs one first. The notes are the release's
 `body` from GitHub's API (`Release.body` in `updates.rs`), which is Markdown.
 `renderNotes` in `ui/app.js` renders the common parts: headings, `-`/`*`

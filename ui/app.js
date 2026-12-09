@@ -120,9 +120,18 @@ function ago(date) {
 // Pages without a tab of their own, and the tab that stays highlighted for them.
 const PARENT_TAB = { settings: "about" };
 
-function showPage(name) {
+// `from`: the button that opened the page, if it should expand out of it
+// (⚙ → Settings, ← → About). Tabs leave it out and get the plain fade.
+function showPage(name, from) {
+  endPageExpand();
+  const prev = $(".page.active");
+  // Measure the button now: once its page is hidden it has no box. Shifted
+  // by the scroll, because the page is scrolled to the top below.
+  const fr = from?.getBoundingClientRect();
+  const fromBox = fr && { left: fr.left, top: fr.top + scrollY, width: fr.width, height: fr.height };
   const tab = PARENT_TAB[name] || name;
   $$(".tabs .nav-item").forEach((b) => b.classList.toggle("active", b.dataset.page === tab));
+  moveNavIndicator();
   if (name !== "home") setEditMode(false);
   $$(".page").forEach((p) => p.classList.toggle("active", p.id === `page-${name}`));
   clearInterval(consoleTimer);
@@ -132,6 +141,316 @@ function showPage(name) {
     consoleTimer = setInterval(() => { renderConsole(false); renderDebug(); }, 1500);
   }
   window.scrollTo({ top: 0 });
+  const page = $(`#page-${name}`);
+  if (fromBox && prev && prev !== page && !reduceMotion()) expandPage(page, prev, fromBox);
+}
+
+/* The new page grows out of the button as a circle (clip-path), over the
+   old page, which sinks back a little and dims.
+
+   The old page has to stay visible underneath, so for the length of the
+   animation the new page is taken out of the flow: fixed, exactly over
+   <main> (same box and padding, so its content sits where it will be
+   afterwards) with the theme background, and the old one is kept
+   displayed with .leaving. At the end both go back to normal, and since
+   the new page was already drawn in its final place, nothing jumps.
+   clip-path only hides parts of the page, it never stretches it, so text
+   stays sharp the whole way. z-index 5 keeps it under the mobile tab bar. */
+let pageExpand = null; // { anims, cleanup } while an expand is running
+
+// b: the button's box (viewport px, page scrolled to the top).
+function expandPage(page, prev, b) {
+  const main = $("main");
+  const mr = main.getBoundingClientRect();
+  const w = mr.width, h = Math.min(mr.height, innerHeight - mr.top);
+  // Circle center = the button's center, in the page's own coordinates.
+  const cx = b.left + b.width / 2 - mr.left, cy = b.top + b.height / 2 - mr.top;
+  const R = Math.hypot(Math.max(cx, w - cx), Math.max(cy, h - cy)); // reaches the far corner
+
+  prev.classList.add("leaving");
+  page.classList.add("expanding");
+  Object.assign(page.style, {
+    left: `${mr.left}px`, top: `${mr.top}px`, width: `${w}px`, height: `${h}px`,
+    padding: getComputedStyle(main).padding,
+  });
+  const ease = "cubic-bezier(.65,0,.25,1)";
+  const anims = [
+    page.animate([
+      { clipPath: `circle(${b.width / 2}px at ${cx}px ${cy}px)` },
+      { clipPath: `circle(${R}px at ${cx}px ${cy}px)` },
+    ], { duration: 560, easing: ease }),
+    prev.animate([
+      { opacity: 1, transform: "none" },
+      { opacity: 0.35, transform: "scale(.97)" },
+    ], { duration: 560, easing: ease, fill: "forwards" }),
+  ];
+  const cleanup = () => {
+    anims.forEach((a) => a.cancel());
+    prev.classList.remove("leaving");
+    page.classList.remove("expanding");
+    page.removeAttribute("style");
+    pageExpand = null;
+  };
+  anims[0].onfinish = cleanup;
+  pageExpand = { cleanup };
+}
+
+// Ends a running expand at once (another page was picked mid-animation).
+function endPageExpand() { pageExpand?.cleanup(); }
+
+const reduceMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+// What the nav pill covers: the whole active tab on desktop, only its icon
+// on mobile (where the bar is a bottom tab bar). null if no tab is showing.
+function navTarget() {
+  const item = $(".tabs .nav-item.active");
+  if (!item || item.hidden) return null;
+  return matchMedia("(max-width: 720px)").matches ? item.querySelector(".ni-icon") : item;
+}
+
+// el's box in px, relative to the .tabs box (the pill's containing block).
+function relRect(el, box) {
+  const r = el.getBoundingClientRect(), b = box.getBoundingClientRect();
+  return { x: r.left - b.left, y: r.top - b.top, w: r.width, h: r.height };
+}
+
+/* Moves the accent pill (#nav-ind) behind the active tab. With animate, it
+   doesn't just slide: the edge facing the new tab runs ahead and the back
+   edge lags, so the pill stretches toward it and thins a little (keyframe
+   at 42 %), then catches up and settles with a slight overshoot. Starting
+   from the pill's current box means a tap mid-animation carries on smoothly. */
+function moveNavIndicator(animate = true) {
+  const ind = $("#nav-ind"), tabs = $("#tabs");
+  const target = navTarget();
+  if (!target) { ind.classList.remove("ready"); return; }
+  const from = relRect(ind, tabs); // read before cancelling: includes any running animation
+  const to = relRect(target, tabs);
+  const box = (r) => ({ left: `${r.x}px`, top: `${r.y}px`, width: `${r.w}px`, height: `${r.h}px` });
+  ind.getAnimations().forEach((a) => a.cancel());
+  Object.assign(ind.style, box(to));
+
+  const moved = Math.abs(to.x - from.x) + Math.abs(to.y - from.y) > 1;
+  if (!animate || !moved || !ind.classList.contains("ready") || reduceMotion()) {
+    ind.classList.add("ready");
+    return;
+  }
+
+  // One axis at a time: start/end edges halfway through the move.
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const stretch = (s0, len0, s1, len1) => {
+    const e0 = s0 + len0, e1 = s1 + len1;
+    const fwd = s1 > s0;
+    const s = lerp(s0, s1, fwd ? 0.3 : 0.85);
+    const e = lerp(e0, e1, fwd ? 0.85 : 0.3);
+    return [s, e - s];
+  };
+  let [mx, mw] = stretch(from.x, from.w, to.x, to.w);
+  let [my, mh] = stretch(from.y, from.h, to.y, to.h);
+  // Thin it across the direction of travel, keeping it centered.
+  if (Math.abs(to.x - from.x) >= Math.abs(to.y - from.y)) { my += mh * 0.07; mh *= 0.86; }
+  else { mx += mw * 0.03; mw *= 0.94; }
+
+  ind.animate([
+    { ...box(from), easing: "cubic-bezier(.4,0,.2,1)" },
+    { ...box({ x: mx, y: my, w: mw, h: mh }), offset: 0.42, easing: "cubic-bezier(.3,1.35,.55,1)" },
+    box(to),
+  ], { duration: 480 });
+
+  // Restart the icon bounce on the tab the pill is heading to.
+  const item = $(".tabs .nav-item.active");
+  item.classList.remove("pop");
+  void item.offsetWidth;
+  item.classList.add("pop");
+  item.addEventListener("animationend", () => item.classList.remove("pop"), { once: true });
+}
+
+/* Makes a <details> open and close with an animation. A <details> on its own
+   shows or hides its content instantly, and CSS can't animate to
+   height: auto in every webview we ship (WebKitGTK on Linux), so the
+   summary click is taken over here:
+   - opening: set `open` first (so the content exists), then animate the
+     element's height from the closed height up to its full height.
+   - closing: animate down to the summary's height and only clear `open`
+     at the end; clearing it first would make the content vanish at once.
+     `.closing` flips the arrow back straight away.
+   The content fades and slides a little as well. A click mid-animation
+   reverses from the current height. With reduced motion turned on, the
+   browser's normal instant toggle is left alone. */
+function animateDetails(d) {
+  const sum = d.querySelector(":scope > summary");
+  if (!sum) return;
+  sum.addEventListener("click", (e) => {
+    if (reduceMotion()) return;
+    e.preventDefault();
+    const opening = !d.open || d.classList.contains("closing");
+    const start = d.offsetHeight; // includes a running animation
+    d._anims?.forEach((a) => a.cancel());
+    d.classList.toggle("closing", !opening);
+    d.open = true;
+
+    const cs = getComputedStyle(d);
+    const edges = ["paddingTop", "paddingBottom", "borderTopWidth", "borderBottomWidth"]
+      .reduce((n, k) => n + parseFloat(cs[k]), 0);
+    const end = opening ? d.offsetHeight : sum.offsetHeight + edges;
+    // Longer for taller content, within 240–460 ms.
+    const duration = Math.min(460, 240 + Math.abs(end - start) * 0.4);
+    const easing = "cubic-bezier(.2,.8,.2,1)";
+
+    d.style.overflow = "hidden";
+    const grow = d.animate([{ height: `${start}px` }, { height: `${end}px` }], { duration, easing });
+    const content = [...d.children].filter((c) => c !== sum);
+    const fades = content.map((c) => c.animate(
+      opening
+        ? [{ opacity: 0, transform: "translateY(-6px)" }, { opacity: 1, transform: "none" }]
+        : [{ opacity: 1, transform: "none" }, { opacity: 0, transform: "translateY(-6px)" }],
+      { duration: opening ? duration : duration * 0.6, easing, fill: "forwards" },
+    ));
+    d._anims = [grow, ...fades];
+    grow.onfinish = () => {
+      d._anims.forEach((a) => a.cancel());
+      d._anims = null;
+      d.style.overflow = "";
+      if (!opening) { d.open = false; d.classList.remove("closing"); }
+    };
+  });
+}
+
+/* ================================================================ morph
+   A pop-up that grows out of the thing that opened it (a light's tile, a
+   button) and shrinks back into it when closed.
+
+   Scaling the card itself would stretch its text and squash its corners,
+   so a plain "ghost" box does the moving instead: a contentless div that
+   animates left/top/width/height, corner radius and color from the source's
+   box to the card's box. The real card stays where it belongs and only
+   fades in once the ghost has nearly arrived (out first when closing). The
+   backdrop fades too.
+
+   The source is passed as a CSS selector, not an element, because Home
+   redraws its tiles (innerHTML) whenever a status changes, so a stored
+   element could already be gone when the panel closes. The source is
+   hidden while its pop-up is open, so it looks lifted out of the page. That's
+   a <style> rule, so it survives those redraws as well. */
+
+const MORPH_OPEN_MS = 440;
+const MORPH_CLOSE_MS = 360;
+const MORPH_EASE = "cubic-bezier(.2,.9,.25,1)";
+
+function setMorphHidden(sel) {
+  let st = $("#morph-hide");
+  if (!st) {
+    st = document.createElement("style");
+    st.id = "morph-hide";
+    document.head.append(st);
+  }
+  st.textContent = sel ? `${sel} { visibility: hidden !important; }` : "";
+}
+
+// The source's box and look, or null if it's gone or off screen (then the
+// pop-up just fades and scales in place).
+function morphSource(sel) {
+  const el = sel && $(sel);
+  if (!el) return null;
+  const r = el.getBoundingClientRect();
+  if (!r.width || r.bottom < 0 || r.top > innerHeight) return null;
+  const cs = getComputedStyle(el);
+  const clear = cs.backgroundColor === "rgba(0, 0, 0, 0)" || cs.backgroundColor === "transparent";
+  // Pill buttons use a 999px radius. Clamp it to half the height, which
+  // looks the same, so the corners round off smoothly into the card's
+  // instead of staying a pill until the last few frames.
+  const radius = `${Math.min(parseFloat(cs.borderRadius) || 0, r.height / 2, r.width / 2)}px`;
+  return { r, bg: clear ? null : cs.backgroundColor, radius };
+}
+
+const ghostBox = (r) => ({ left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` });
+
+// Stops a morph that's still running (a quick open-close-open) without
+// running its end step.
+function stopMorph(modal) {
+  const m = modal._morph;
+  if (!m) return null;
+  m.anims.forEach((a) => a.cancel());
+  m.ghost?.remove();
+  modal._morph = null;
+  return m.sel;
+}
+
+function morphOpen(modal, sel) {
+  stopMorph(modal);
+  modal._morphSel = sel; // for morphClose, after this morph has finished
+  modal.hidden = false;
+  if (reduceMotion()) return;
+  const card = modal.querySelector(".modal-card");
+  const ccs = getComputedStyle(card);
+  const src = morphSource(sel);
+  const anims = [modal.animate(
+    [{ backgroundColor: "rgba(0,0,0,0)" }, { backgroundColor: getComputedStyle(modal).backgroundColor }],
+    { duration: MORPH_OPEN_MS, easing: "ease-out" },
+  )];
+  modal._morph = { anims, ghost: null, sel };
+  if (!src) {
+    anims.push(card.animate([{ opacity: 0, transform: "scale(.96)" }, { opacity: 1, transform: "none" }],
+      { duration: 260, easing: MORPH_EASE }));
+    return;
+  }
+  setMorphHidden(sel);
+  const ghost = document.createElement("div");
+  ghost.className = "morph-ghost";
+  modal.prepend(ghost);
+  modal._morph.ghost = ghost;
+  const g = ghost.animate([
+    { ...ghostBox(src.r), borderRadius: src.radius, backgroundColor: src.bg || ccs.backgroundColor },
+    { ...ghostBox(card.getBoundingClientRect()), borderRadius: ccs.borderRadius, backgroundColor: ccs.backgroundColor },
+  ], { duration: MORPH_OPEN_MS, easing: MORPH_EASE, fill: "forwards" });
+  // Card content appears once the ghost is most of the way there (at 50 %
+  // the ghost is within a few px of the card; earlier, the two show double).
+  anims.push(g, card.animate(
+    [{ opacity: 0 }, { opacity: 0, offset: 0.5 }, { opacity: 1 }],
+    { duration: MORPH_OPEN_MS, easing: "ease-out" },
+  ));
+  g.onfinish = () => { ghost.remove(); modal._morph = null; };
+}
+
+// Closes the pop-up back into the source it was opened from. The source
+// stays hidden until the ghost has landed on it.
+function morphClose(modal) {
+  const sel = stopMorph(modal) ?? modal._morphSel;
+  modal._morphSel = null;
+  const finish = () => {
+    modal.hidden = true;
+    setMorphHidden(null);
+    stopMorph(modal);
+  };
+  if (modal.hidden || reduceMotion()) { finish(); return; }
+  const card = modal.querySelector(".modal-card");
+  const ccs = getComputedStyle(card);
+  const dst = morphSource(sel);
+  const anims = [modal.animate(
+    [{ backgroundColor: getComputedStyle(modal).backgroundColor }, { backgroundColor: "rgba(0,0,0,0)" }],
+    { duration: MORPH_CLOSE_MS, easing: "ease-in", fill: "forwards" },
+  )];
+  modal._morph = { anims, ghost: null, sel };
+  if (!dst) {
+    const f = card.animate([{ opacity: 1, transform: "none" }, { opacity: 0, transform: "scale(.96)" }],
+      { duration: 200, easing: "ease-in", fill: "forwards" });
+    anims.push(f);
+    f.onfinish = finish;
+    return;
+  }
+  const ghost = document.createElement("div");
+  ghost.className = "morph-ghost";
+  modal.prepend(ghost);
+  modal._morph.ghost = ghost;
+  const g = ghost.animate([
+    { ...ghostBox(card.getBoundingClientRect()), borderRadius: ccs.borderRadius, backgroundColor: ccs.backgroundColor },
+    { ...ghostBox(dst.r), borderRadius: dst.radius, backgroundColor: dst.bg || ccs.backgroundColor },
+  ], { duration: MORPH_CLOSE_MS, easing: MORPH_EASE, fill: "forwards" });
+  // Content goes first, so only the shape travels back.
+  anims.push(g, card.animate(
+    [{ opacity: 1 }, { opacity: 0, offset: 0.35 }, { opacity: 0 }],
+    { duration: MORPH_CLOSE_MS, fill: "forwards" },
+  ));
+  g.onfinish = finish;
 }
 
 /* ================================================================ home */
@@ -336,12 +655,13 @@ function openLight(id) {
   lightId = id;
   delete $("#lp-modes").dataset.mode; // start on the tab the bulb is in
   $("#light-modal").hidden = false;
-  renderLightPanel();
+  renderLightPanel(); // fill it first, so the morph knows the card's final size
+  morphOpen($("#light-modal"), `.plug[data-tile="${CSS.escape(id)}"]`);
 }
 
 function closeLight() {
   lightId = null;
-  $("#light-modal").hidden = true;
+  morphClose($("#light-modal")); // shrinks back into the tile, then hides
 }
 
 function renderLightPanel() {
@@ -1148,10 +1468,11 @@ async function openReleaseNotes() {
   $("#notes-body").scrollTop = 0;
   $("#notes-github").hidden = !r.url;
   $("#notes-github").onclick = () => openUrl(r.url);
-  $("#notes-modal").hidden = false;
+  // Grows out of the Release notes button, and shrinks back into it.
+  morphOpen($("#notes-modal"), "#btn-releases");
 }
 
-const closeReleaseNotes = () => { $("#notes-modal").hidden = true; };
+const closeReleaseNotes = () => morphClose($("#notes-modal"));
 
 function renderInstallButton() {
   if (installing) return; // the button is showing a spinner
@@ -1227,11 +1548,186 @@ async function reloadConfig() {
   cfg = await invoke("get_config");
 }
 
+/* ================================================================ dropdowns
+   Every <select> in a .select-wrap gets a themed dropdown instead of the
+   system one. The real <select> stays in the page, invisible, and is still
+   the source of truth: the rest of the app keeps reading and setting
+   .value, filling it with innerHTML and listening for "change", unchanged.
+
+   - The button shows the selected option's text. It's kept in step with
+     the select by wrapping that one select's value/selectedIndex setters,
+     and by a MutationObserver for new options and `disabled`.
+   - Picking an option selects it in the real select and fires
+     "input" and "change" on it, like the system dropdown would.
+   - The menu is built fresh from the select's options each time it opens,
+     so lists filled later (protocols, versions) are always current.
+   - It's added to <body> with position: fixed, so a scrolling sheet can't
+     clip it. It opens below the button, or above if there's more room
+     there, and unfolds from the button's edge (clip-path).
+   - The select stays focusable for form validation (the editor's required
+     Protocol), but is out of the tab order: the button takes its place.
+   - Keys: ↓/↑ open it and move, Enter/Space pick, Esc/Tab close. Tapping
+     outside, scrolling the page or resizing closes it. */
+
+const SEL_VALUE = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value");
+const SEL_INDEX = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "selectedIndex");
+const DD_EASE = "cubic-bezier(.2,.9,.25,1)";
+let openDropdown = null; // { sel, close } of the menu that's open
+
+function enhanceSelect(sel) {
+  const wrap = sel.parentElement;
+  wrap.classList.add("dd");
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "input dd-btn";
+  btn.setAttribute("aria-haspopup", "listbox");
+  btn.setAttribute("aria-expanded", "false");
+  const label = sel.closest(".field")?.querySelector("label")?.textContent;
+  if (label) btn.setAttribute("aria-label", label);
+  wrap.prepend(btn);
+  sel.tabIndex = -1;
+  sel.setAttribute("aria-hidden", "true");
+
+  const sync = () => {
+    const o = sel.selectedOptions[0];
+    btn.textContent = o ? o.textContent : "";
+    btn.classList.toggle("placeholder", !o || o.disabled); // e.g. "Choose…"
+    btn.disabled = sel.disabled;
+  };
+  for (const [prop, d] of [["value", SEL_VALUE], ["selectedIndex", SEL_INDEX]]) {
+    Object.defineProperty(sel, prop, {
+      configurable: true,
+      get() { return d.get.call(this); },
+      set(v) { d.set.call(this, v); sync(); },
+    });
+  }
+  new MutationObserver(sync).observe(sel, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["disabled"] });
+  sel.addEventListener("change", sync);
+  sel._ddSync = sync;
+
+  btn.addEventListener("click", () => openDropdownMenu(sel, btn));
+  btn.addEventListener("keydown", (e) => {
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    e.preventDefault();
+    if (openDropdown?.sel !== sel) openDropdownMenu(sel, btn);
+  });
+  sync();
+}
+
+function openDropdownMenu(sel, btn) {
+  if (openDropdown) {
+    const same = openDropdown.sel === sel;
+    openDropdown.close(false);
+    if (same) return; // a second tap on the button closes it
+  }
+  const opts = [...sel.options].filter((o) => !o.disabled && !o.hidden);
+  if (!opts.length || sel.disabled) return;
+  const wrap = sel.parentElement;
+  const motion = !reduceMotion();
+
+  const menu = document.createElement("div");
+  menu.className = "dd-menu";
+  menu.setAttribute("role", "listbox");
+  menu.innerHTML = opts.map((o, i) =>
+    `<div class="dd-opt${o.selected ? " sel" : ""}" role="option" aria-selected="${o.selected}" data-i="${i}">${esc(o.textContent)}</div>`).join("");
+  document.body.append(menu);
+
+  // Below the button, or above when that has more room. Never off screen.
+  const r = btn.getBoundingClientRect();
+  menu.style.minWidth = `${r.width}px`;
+  const below = innerHeight - r.bottom - 12, above = r.top - 12;
+  const up = menu.offsetHeight > below && above > below;
+  menu.style.maxHeight = `${Math.min(320, up ? above : below)}px`;
+  menu.style.top = up ? `${r.top - 6 - menu.offsetHeight}px` : `${r.bottom + 6}px`;
+  menu.style.left = `${Math.max(8, Math.min(r.left, innerWidth - menu.offsetWidth - 8))}px`;
+  menu.style.transformOrigin = up ? "50% 100%" : "50% 0";
+
+  const items = [...menu.children];
+  let active = Math.max(0, opts.findIndex((o) => o.selected));
+  const setActive = (i, scroll = true) => {
+    active = (i + items.length) % items.length;
+    items.forEach((el, k) => el.classList.toggle("active", k === active));
+    if (scroll) items[active].scrollIntoView({ block: "nearest" });
+  };
+  setActive(active);
+
+  wrap.classList.add("open");
+  btn.setAttribute("aria-expanded", "true");
+  if (motion) {
+    menu.animate([
+      { opacity: 0, transform: `translateY(${up ? 6 : -6}px) scale(.96)`, clipPath: up ? "inset(100% 0 0 0 round 16px)" : "inset(0 0 100% 0 round 16px)" },
+      { opacity: 1, transform: "none", clipPath: "inset(0 0 0 0 round 16px)" },
+    ], { duration: 240, easing: DD_EASE });
+  }
+
+  let closed = false;
+  const close = (focus = true) => {
+    if (closed) return;
+    closed = true;
+    openDropdown = null;
+    wrap.classList.remove("open");
+    btn.setAttribute("aria-expanded", "false");
+    document.removeEventListener("pointerdown", onDown, true);
+    document.removeEventListener("keydown", onKey, true);
+    window.removeEventListener("scroll", onScroll, true);
+    window.removeEventListener("resize", onResize);
+    if (focus) btn.focus({ preventScroll: true });
+    if (!motion) { menu.remove(); return; }
+    menu.style.pointerEvents = "none";
+    menu.animate([
+      { opacity: 1, transform: "none" },
+      { opacity: 0, transform: `translateY(${up ? 4 : -4}px) scale(.98)` },
+    ], { duration: 130, easing: "ease-in", fill: "forwards" }).onfinish = () => menu.remove();
+  };
+  const pick = (i) => {
+    const o = opts[i];
+    close();
+    if (o.selected) return;
+    o.selected = true;
+    sel._ddSync();
+    sel.dispatchEvent(new Event("input", { bubbles: true }));
+    sel.dispatchEvent(new Event("change", { bubbles: true }));
+  };
+  const onDown = (e) => { if (!menu.contains(e.target) && !btn.contains(e.target)) close(false); };
+  const onScroll = (e) => { if (!menu.contains(e.target)) close(false); };
+  const onResize = () => close(false);
+  const onKey = (e) => {
+    const k = e.key;
+    if (k === "Escape") { e.preventDefault(); e.stopPropagation(); close(); }
+    else if (k === "Tab") close(false);
+    else if (k === "ArrowDown") { e.preventDefault(); setActive(active + 1); }
+    else if (k === "ArrowUp") { e.preventDefault(); setActive(active - 1); }
+    else if (k === "Home") { e.preventDefault(); setActive(0); }
+    else if (k === "End") { e.preventDefault(); setActive(items.length - 1); }
+    else if (k === "Enter" || k === " ") { e.preventDefault(); pick(active); }
+  };
+  menu.addEventListener("click", (e) => {
+    const el = e.target.closest(".dd-opt");
+    if (el) pick(Number(el.dataset.i));
+  });
+  menu.addEventListener("pointermove", (e) => {
+    const el = e.target.closest(".dd-opt");
+    if (el && Number(el.dataset.i) !== active) setActive(Number(el.dataset.i), false);
+  });
+  document.addEventListener("pointerdown", onDown, true);
+  document.addEventListener("keydown", onKey, true);
+  window.addEventListener("scroll", onScroll, true);
+  window.addEventListener("resize", onResize);
+  openDropdown = { sel, close };
+}
+
 function wire() {
+  $$(".select-wrap select").forEach(enhanceSelect);
   $("#tabs").addEventListener("click", (e) => {
     const b = e.target.closest("[data-page]");
     if (b) showPage(b.dataset.page);
   });
+  // Keep the nav pill on its tab whenever the tabs change size: first
+  // layout (this also places it at start-up), window resizes, switching
+  // between sidebar and bottom bar, the Debug tab appearing or hiding.
+  const navObserver = new ResizeObserver(() => moveNavIndicator(false));
+  navObserver.observe($("#tabs"));
+  $$(".tabs .nav-item").forEach((b) => navObserver.observe(b));
   // No browser right-click menu (Reload, Inspect…) in the app. Text fields
   // keep theirs so Cut/Copy/Paste still work. Demo mode in a browser is left alone.
   if (TAURI) document.addEventListener("contextmenu", (e) => {
@@ -1263,7 +1759,7 @@ function wire() {
   }, { passive: false, capture: true });
   document.addEventListener("click", (e) => {
     const go = e.target.closest("[data-goto]");
-    if (go) showPage(go.dataset.goto);
+    if (go) showPage(go.dataset.goto, go); // expands out of the button
     const link = e.target.closest("[data-url]");
     if (link) { e.preventDefault(); openUrl(link.dataset.url); }
   });
@@ -1349,6 +1845,9 @@ function wire() {
       localStorage.setItem("settings-open", JSON.stringify(open));
     });
   });
+  // Every collapsible (Settings and Debug cards, the "How do I…" helps)
+  // slides open and shut instead of jumping.
+  $$("details.card, details.help").forEach(animateDetails);
   $("#theme-grid").addEventListener("click", (e) => {
     const s = e.target.closest("[data-pick]");
     if (s) saveSettings({ theme: s.dataset.pick });
