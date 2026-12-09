@@ -63,6 +63,59 @@ every platform. CSS rearranges it based on the screen width:
 - **Themes.** All colors come from the 10 theme variables (`--bg`, `--deep`,
   `--accent`, `--accent2`, `--tile`), so every new element follows the
   selected theme.
+- **Page height.** `body` is exactly one screen tall (`min-height: 100dvh`,
+  with its safe-area padding counted inside thanks to `box-sizing:
+  border-box`), and `.app` fills the rest (`flex: 1 0 auto`). Don't give
+  `.app` its own `100vh`: on Android the body's top padding (the status bar
+  inset) is added on top, and short pages like About can then scroll by that
+  amount.
+- **Android system bars.** The app draws edge to edge (`enableEdgeToEdge` in
+  `MainActivity.kt`) with `SystemBarStyle.dark(TRANSPARENT)` for both the
+  status and navigation bars, so their icons are always light. The default
+  (`auto`) follows the phone's light/dark mode, which gave dark icons on the
+  app's dark background when the phone was in light mode. All 10 themes are
+  dark, so light icons always fit.
+- **Status bar scrim.** `body::before` in `style.css` is a fixed strip as
+  tall as the status bar (`env(safe-area-inset-top)`): the theme's `--bg` at
+  65 %, `backdrop-filter: blur(12px)` and a soft shadow at its bottom edge.
+  Content scrolling under the clock and icons is blurred and darkened
+  instead of overlapping them. `--sb` is 1px when there's a status bar inset
+  and 0 when there isn't, and the shadow is scaled by it, so on desktop (no
+  inset) the strip is 0 px tall with no shadow line. z-index 15: above the
+  tab bar (10), under modals (20). Hidden while the QR scanner is open.
+- **No right-click menu.** In the app, `app.js` cancels the `contextmenu`
+  event, so the webview's own menu (Back, Reload, Inspect…) never opens.
+  Text fields (`input`, `textarea`, `[contenteditable]`) are exempt so
+  Cut/Copy/Paste still work. Demo mode in a normal browser isn't affected.
+  On Android a long-press on a text field still shows the system text menu.
+- **No reload or devtools shortcuts.** A capture-phase `keydown` listener in
+  `app.js` cancels F5, Ctrl/⌘+R (and +Shift), F12, Ctrl+Shift+I/J/C,
+  ⌘+⌥+I/J/C, Ctrl/⌘+U and the zoom keys Ctrl/⌘ + `+` `=` `-` `_` `0`, so
+  the page can't be reloaded, inspected or zoomed from the keyboard. Only in the app, not demo mode. Normal editing keys
+  (Ctrl+C/V/X/A/Z) are untouched.
+- **No zoom.** `"zoomHotkeysEnabled": false` on the window in
+  `tauri.conf.json` (also Tauri's default, written out so it stays off). On
+  Windows it turns off WebView2's zoom control: Ctrl+scroll, Ctrl +/- and
+  pinch. On Linux it only means Tauri adds no zoom keys of its own. So
+  `app.js` also cancels the zoom keys (above) and `wheel` events with Ctrl/⌘
+  held (a touchpad pinch sends these too). That listener is
+  `passive: false`, because browsers ignore `preventDefault()` on passive
+  wheel listeners. Only in the app, not demo mode.
+  On touch screens (Android), the viewport tag in `index.html` has
+  `maximum-scale=1, user-scalable=no`, so a two-finger pinch can't zoom. As a
+  backup, `html { touch-action: pan-x pan-y }` in `style.css` lets touch
+  scroll but not pinch- or double-tap-zoom. These two apply in demo mode too.
+- **No text selection.** `style.css` sets `user-select: none` on `body`
+  and turns it back on for `input`, `textarea` and `[contenteditable]`, so
+  dragging or double-clicking doesn't highlight labels and buttons. The
+  Console log (`.console`), Debug dumps (`.dump`) and the firewall commands
+  (`.fw-row code`) stay selectable through their own rules. This applies in
+  demo mode too.
+- **No image dragging.** `img, svg { -webkit-user-drag: none }` in
+  `style.css` stops images (the app icon, tile icons) from being dragged out
+  as a ghost image or dropped as a file. A `dragstart` listener in `app.js`
+  cancels drags that start on an image, for webviews that ignore that
+  property. The app has no drag-and-drop of its own (reordering uses ‹ ›).
 
 ## Debug tab
 

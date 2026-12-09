@@ -30,12 +30,40 @@
 
 * { box-sizing: border-box; }
 html, body { margin: 0; min-height: 100%; background: var(--bg); transition: background .25s; }
+/* Touch can scroll but not pinch- or double-tap-zoom (backs up the viewport tag). */
+html { touch-action: pan-x pan-y; }
 body { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+/* Exactly one screen tall, padding included (border-box), and .app fills
+   what's left. Giving .app its own 100vh made the page 100vh + the status
+   bar inset tall on Android, so short pages (About) could scroll. */
+body { min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column; }
+/* App feel: no text selection (drag-highlighting, double-click selecting
+   words) except where you type. Later, more specific rules can opt back in
+   (.console, .dump, .fw-row code). -webkit- is needed for WebKitGTK/Android. */
+body { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+input, textarea, [contenteditable] { -webkit-user-select: text; user-select: text; }
+/* Images can't be dragged out of the app (ghost image / drop as a file). */
+img, svg { -webkit-user-drag: none; user-drag: none; }
 button, input, select { font: inherit; color: inherit; }
 [hidden] { display: none !important; }
 a { color: var(--text); }
 
-.app { min-height: 100vh; display: flex; }
+.app { flex: 1 0 auto; display: flex; }
+
+/* Status bar scrim (Android). A strip exactly as tall as the status bar,
+   fixed at the top, so content scrolling under it gets blurred and darkened
+   instead of clashing with the clock and icons. A soft shadow marks its
+   edge. Where there's no status bar inset (desktop) it is 0 px tall, and
+   --sb (1px if there is an inset, else 0) scales the shadow to nothing too,
+   so no stray line shows. Sits under modals (20) and above the tab bar (10). */
+body::before {
+  --sb: min(env(safe-area-inset-top), 1px);
+  content: ""; position: fixed; top: 0; left: 0; right: 0; z-index: 15;
+  height: env(safe-area-inset-top); pointer-events: none;
+  background: color-mix(in srgb, var(--bg) 65%, transparent);
+  -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
+  box-shadow: 0 calc(var(--sb) * 1) calc(var(--sb) * 6) rgba(0,0,0,.35);
+}
 
 /* ------------------------------------------------------------ navigation
    Desktop: a sidebar on the left. Mobile (see bottom of file): the same
@@ -306,7 +334,7 @@ select option { background: var(--deep); }
 
 /* QR scanning: the page goes see-through so the camera behind it shows */
 html.scanning, html.scanning body { background: transparent !important; }
-html.scanning .app, html.scanning .modal { visibility: hidden; }
+html.scanning .app, html.scanning .modal, html.scanning body::before { visibility: hidden; }
 .scan-overlay {
   position: fixed; inset: 0; z-index: 25; display: flex; flex-direction: column; align-items: center; justify-content: center;
   gap: 22px; padding: 24px; color: #fff; text-shadow: 0 1px 4px rgba(0,0,0,.8);
@@ -365,7 +393,6 @@ html.scanning .app, html.scanning .modal { visibility: hidden; }
 .card .info-card.dbg-info { margin: 4px 0 0; width: 100%; background: var(--bg); }
 .dbg-info div span:last-child { text-align: right; word-break: break-all; }
 /* the secret 7-tap target on About: no text selection or tap flash */
-#about-icon { user-select: none; -webkit-user-select: none; -webkit-user-drag: none; }
 .console .lv { display: inline-block; width: 52px; font-weight: 600; }
 .console .INFO { color: #7ee0a6; }
 .console .WARN { color: var(--warn); }

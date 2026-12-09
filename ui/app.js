@@ -1232,6 +1232,35 @@ function wire() {
     const b = e.target.closest("[data-page]");
     if (b) showPage(b.dataset.page);
   });
+  // No browser right-click menu (Reload, Inspect…) in the app. Text fields
+  // keep theirs so Cut/Copy/Paste still work. Demo mode in a browser is left alone.
+  if (TAURI) document.addEventListener("contextmenu", (e) => {
+    if (!e.target.closest("input, textarea, [contenteditable]")) e.preventDefault();
+  });
+  // Backstop for the img/svg rule in style.css: webviews that ignore
+  // -webkit-user-drag still fire dragstart, so cancel it for images.
+  document.addEventListener("dragstart", (e) => {
+    if (e.target.closest?.("img, svg")) e.preventDefault();
+  });
+  // Same for the browser's reload / devtools / view-source / zoom shortcuts.
+  // Capture phase so nothing on the page sees them first.
+  if (TAURI) document.addEventListener("keydown", (e) => {
+    const k = e.key.toLowerCase();
+    const mod = e.ctrlKey || e.metaKey;
+    const blocked =
+      k === "f5" || k === "f12" ||
+      (mod && k === "r") ||                                      // reload (+Shift: hard reload)
+      (mod && e.shiftKey && ["i", "j", "c"].includes(k)) ||      // inspector / console / pick element
+      (e.metaKey && e.altKey && ["i", "j", "c"].includes(k)) ||  // same on macOS
+      (mod && k === "u") ||                                      // view source
+      (mod && ["+", "=", "-", "_", "0"].includes(k));            // zoom in / out / reset
+    if (blocked) { e.preventDefault(); e.stopPropagation(); }
+  }, true);
+  // Ctrl+scroll zoom (also what a touchpad pinch sends on desktop). Must be
+  // passive: false, or the browser ignores preventDefault on wheel events.
+  if (TAURI) document.addEventListener("wheel", (e) => {
+    if (e.ctrlKey || e.metaKey) e.preventDefault();
+  }, { passive: false, capture: true });
   document.addEventListener("click", (e) => {
     const go = e.target.closest("[data-goto]");
     if (go) showPage(go.dataset.goto);
