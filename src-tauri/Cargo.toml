@@ -1,6 +1,6 @@
 [package]
 name = "thetimevortex-smarthome"
-version = "0.2.0"
+version = "0.2.0-alpha1"
 description = "Local control for Tuya / Smart Life smart plugs"
 authors = ["TheDoctorTTV"]
 edition = "2021"
