@@ -51,23 +51,18 @@ The app is built with [Tauri 2](https://tauri.app). The Rust backend is in
 | `./build-android.sh` | `dist/TheTimeVortex-SmartHome-<ver>.apk` (signed)                 |
 | `./build-all.sh`     | All three of the above, one after another                         |
 
-Each script checks its prerequisites and prints the command to install
-anything missing for your distro (Arch, Debian/Ubuntu or Fedora). The one-time
-setup:
+The build scripts only build. Install what they need once, with
+[Rust](https://rustup.rs) already installed (Arch, Debian/Ubuntu or Fedora):
 
 ```bash
-# Arch / CachyOS
-sudo pacman -S --needed webkit2gtk-4.1 base-devel curl wget file openssl appmenu-gtk-module libappindicator-gtk3 librsvg xdotool clang lld llvm unzip jdk21-openjdk
-# Debian / Ubuntu
-sudo apt install libwebkit2gtk-4.1-dev build-essential pkg-config curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev clang lld llvm unzip openjdk-21-jdk
-# Fedora
-sudo dnf install webkit2gtk4.1-devel gcc gcc-c++ make pkgconf-pkg-config curl wget file openssl-devel libappindicator-gtk3-devel librsvg2-devel libxdo-devel clang lld llvm unzip java-21-openjdk-devel
+./setup-deps.sh                 # all platforms
+./setup-deps.sh linux android   # or just some
 ```
 
 The Windows build is a single portable `.exe`. It uses the
 WebView2 runtime that ships with Windows 10 and 11.
 
-On first run, `build-android.sh` downloads the Android SDK and NDK into
+For Android, `setup-deps.sh` downloads the Android SDK and NDK into
 `~/Android/Sdk` (it asks first) and creates a signing key in
 `android-keystore/`. **Back that folder up.** Android only installs updates
-signed with the same key.
+signed with the same key. See [Docs.md](Docs.md#build-scripts) for details.

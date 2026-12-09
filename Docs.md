@@ -31,27 +31,56 @@ every platform. CSS rearranges it based on the screen width:
 
 ## Build scripts
 
-`build-linux.sh`, `build-windows.sh` and `build-android.sh` each build one
-platform; `build-all.sh` runs all three in that order and stops at the first
-failure.
+Setup and building are split into separate scripts:
 
-The three platform scripts `source build-common.sh`, which holds the shared helpers:
+| Script               | Job                                                        |
+|----------------------|------------------------------------------------------------|
+| `setup-deps.sh`      | Checks for and installs everything the builds need         |
+| `build-linux.sh`     | Builds the AppImage, nothing else                          |
+| `build-windows.sh`   | Builds the portable `.exe`, nothing else                   |
+| `build-android.sh`   | Builds and signs the `.apk`, nothing else                  |
+| `build-all.sh`       | Runs the three build scripts in order, stops at a failure  |
+
+The build scripts don't check anything. If a tool is missing, the build fails
+with the tool's own error; run `setup-deps.sh` and try again.
+
+### setup-deps.sh
+
+`./setup-deps.sh [linux] [windows] [android]` (no arguments = all three). It
+is safe to re-run: anything already present is skipped.
+
+- **Always:** stops if Rust is missing (install it from rustup.rs), installs
+  the Tauri CLI if needed.
+- **linux:** the WebKitGTK and build libraries.
+- **windows:** `clang`, `lld`, `llvm`, the `x86_64-pc-windows-msvc` Rust
+  target and `cargo-xwin`.
+- **android:** JDK 21, the Android SDK command-line tools (asks before
+  downloading), SDK platform, build-tools, platform-tools and NDK, the Rust
+  Android targets, the Tauri Android project (`cargo tauri android init` +
+  icons, only if `src-tauri/gen/android/` is missing), and the release
+  signing key in `android-keystore/` (only if missing).
+
+System packages are installed with the distro's package manager (asks for
+sudo). `distro_family` reads `ID` and `ID_LIKE` from `/etc/os-release` and
+returns `arch`, `debian` (includes Ubuntu and derivatives), `fedora` or
+`unknown`. `pkg_install <need>...` maps each need to package names with
+`pkgs_for`; needs not listed there (`clang`, `lld`, `llvm`, `unzip`) use the
+same name everywhere. On an unknown distro it stops and prints the Arch
+package names instead. To support another distro, add a case to
+`distro_family`, its package names to `pkgs_for`, and its package manager to
+`pkg_install`.
+
+### build-common.sh
+
+Sourced by all the scripts above:
 
 - `say` / `fail`: coloured status and error lines.
-- `distro_family`: reads `ID` and `ID_LIKE` from `/etc/os-release` and returns
-  `arch`, `debian` (includes Ubuntu and derivatives), `fedora` or `unknown`.
-- `install_cmd <need>...`: prints the install command for this distro, for
-  example `install_cmd linux-libs` gives `sudo apt install libwebkit2gtk-4.1-dev …`
-  on Debian. The package names per distro live in `pkgs_for`. Needs not listed
-  there (`clang`, `lld`, `llvm`, `unzip`) use the same name everywhere. On an
-  unknown distro it prints the Arch names and links Tauri's prerequisites page.
-
-To support another distro, add a case to `distro_family`, its package names to
-`pkgs_for`, and its package manager to `install_cmd`.
-
-`build-android.sh` finds JDK 21 (or 17) under `/usr/lib/jvm/java-21-openjdk*`,
-which matches both the Arch/Fedora folder name and Debian's
-`java-21-openjdk-amd64`. Set `JAVA_HOME` to override.
+- `VERSION`: read from `src-tauri/tauri.conf.json`, used in output file names.
+- Android settings shared by setup and build: `NDK_VERSION`, `BUILD_TOOLS`,
+  `PLATFORM`, `ANDROID_HOME` (default `~/Android/Sdk`), `NDK_HOME`, `KS_DIR`.
+- `find_java`: uses `JAVA_HOME` if set, else finds JDK 21 (or 17) under
+  `/usr/lib/jvm/java-21-openjdk*`, which matches both the Arch/Fedora folder
+  name and Debian's `java-21-openjdk-amd64`.
 
 ## Android: local network permission
 
@@ -69,7 +98,7 @@ If it was denied: Settings → Apps → TheTimeVortex SmartHome → Permissions 
 devices → Allow.
 
 `src-tauri/gen/android/` was created by `cargo tauri android init`, which
-`build-android.sh` only runs when the folder is missing. Deleting the folder
+`setup-deps.sh` only runs when the folder is missing. Deleting the folder
 and running init again loses these edits.
 
 ## Sharing devices between installs
