@@ -101,7 +101,7 @@ impl Default for Settings {
             refresh_on_launch: true,
             confirm_all_off: true,
             show_details: true,
-            check_updates_on_launch: false,
+            check_updates_on_launch: true,
             update_prerelease: false,
             auto_scan: false,
             auto_scan_interval: 60,
