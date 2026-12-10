@@ -1768,6 +1768,16 @@ function renderSettings() {
   $("#set-scan-interval").value = String(s.auto_scan_interval ?? 60);
   $("#set-scan-interval").disabled = !s.auto_scan;
   $("#set-scanfail").checked = !!s.scan_on_failure;
+  // Tray options: Windows and Linux only. Start minimized only applies to a
+  // launch at login, and both it and close-to-tray need a tray icon.
+  const desktop = ["windows", "linux"].includes(info.platform);
+  $("#desktop-checks").hidden = !desktop;
+  $("#tray-hint").hidden = !desktop || info.tray !== false;
+  $("#set-autostart").checked = !!s.start_with_system;
+  $("#set-minimized").checked = !!s.start_minimized;
+  $("#set-minimized").disabled = !s.start_with_system || info.tray === false;
+  $("#set-closetray").checked = !!s.close_to_tray;
+  $("#set-closetray").disabled = info.tray === false;
   // Shown on the collapsed card headers.
   $("#theme-name").textContent = (THEMES.find(([id]) => id === s.theme) || THEMES[0])[1];
   const every = $("#set-scan-interval").selectedOptions[0]?.textContent || "";
@@ -2421,6 +2431,9 @@ function wire() {
   $("#set-autoscan").onchange = (e) => saveSettings({ auto_scan: e.target.checked });
   $("#set-scan-interval").onchange = (e) => saveSettings({ auto_scan_interval: Number(e.target.value) });
   $("#set-scanfail").onchange = (e) => saveSettings({ scan_on_failure: e.target.checked });
+  $("#set-autostart").onchange = (e) => saveSettings({ start_with_system: e.target.checked });
+  $("#set-minimized").onchange = (e) => saveSettings({ start_minimized: e.target.checked });
+  $("#set-closetray").onchange = (e) => saveSettings({ close_to_tray: e.target.checked });
 
   // Debug
   $("#about-icon").addEventListener("click", unlockTap);
@@ -2452,6 +2465,11 @@ function wire() {
     renderUpdates();
     await withSpinner($("#btn-updates"), () => checkUpdates(false));
   };
+  // Tray menu → "Check for updates": the window is already shown by then.
+  if (TAURI?.event) TAURI.event.listen("tray-check-updates", () => {
+    showPage("about");
+    withSpinner($("#btn-updates"), () => checkUpdates(false));
+  });
   if (TAURI?.event) TAURI.event.listen("update-progress", (e) => { if (installing) showProgress(e.payload.done, e.payload.total); });
 
   // Keep "Last refresh" ticking; refresh when the app comes back to the foreground.
@@ -2501,7 +2519,7 @@ function demoInvoke(cmd, args = {}) {
       groups: [
         { id: "g1a2b3c4d", name: "Bedroom", members: ["8012A1B2C3D4E5F60718293A4B5C6D7E8F901A2B", "8012B3C4D5E6F708192A3B4C5D6E7F8091A2B3C4"] },
       ],
-      settings: { theme: "amethyst", refresh_interval: 30, refresh_on_launch: true, confirm_all_off: true, show_details: true, check_updates_on_launch: false, update_prerelease: false, auto_scan: false, auto_scan_interval: 60, scan_on_failure: true, cloud_region: "us", cloud_access_id: "" },
+      settings: { theme: "amethyst", refresh_interval: 30, refresh_on_launch: true, confirm_all_off: true, show_details: true, check_updates_on_launch: false, start_with_system: false, start_minimized: false, close_to_tray: false, update_prerelease: false, auto_scan: false, auto_scan_interval: 60, scan_on_failure: true, cloud_region: "us", cloud_access_id: "" },
     },
     on: { eb1a2b3c4d5e6f7a8b9c0d: true, eb9f8e7d6c5b4a3f2e1d0c: false },
     logs: [
@@ -2530,7 +2548,7 @@ function demoInvoke(cmd, args = {}) {
   };
   switch (cmd) {
     case "get_config": return Promise.resolve(clone(D.cfg));
-    case "app_info": return Promise.resolve({ version: "0.1.0", repo: "TheDoctorTTV/thetimevortex-smarthome", config_dir: "~/.config/com.thetimevortex.smarthome", platform: "linux" });
+    case "app_info": return Promise.resolve({ version: "0.1.0", repo: "TheDoctorTTV/thetimevortex-smarthome", config_dir: "~/.config/com.thetimevortex.smarthome", platform: "linux", tray: true });
     case "save_settings": D.cfg.settings = args.settings; return Promise.resolve(clone(D.cfg));
     case "device_status": return wait(500).then(() => st(args.id));
     case "set_power": D.on[args.id] = args.on; return wait(400).then(() => st(args.id));

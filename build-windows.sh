@@ -12,7 +12,8 @@ TARGET=x86_64-pc-windows-msvc
 say "Building TheTimeVortex SmartHome $VERSION for Windows…"
 # cargo-xwin downloads the MSVC CRT + Windows SDK headers on first use (license accepted here).
 export XWIN_ACCEPT_LICENSE=1
-cargo tauri build --runner cargo-xwin --target "$TARGET" --no-bundle
+# windows-tray: the tray icon (see [features] in src-tauri/Cargo.toml).
+cargo tauri build --runner cargo-xwin --target "$TARGET" --no-bundle --features windows-tray
 
 mkdir -p dist
 out="dist/TheTimeVortex-SmartHome-${VERSION}.exe"

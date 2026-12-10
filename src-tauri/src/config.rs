@@ -80,6 +80,12 @@ pub struct Settings {
     pub confirm_all_off: bool,
     pub show_details: bool,
     pub check_updates_on_launch: bool,
+    /// Windows and Linux only: launch when the user logs in.
+    pub start_with_system: bool,
+    /// Windows and Linux only: a launch at login stays hidden in the tray.
+    pub start_minimized: bool,
+    /// Windows and Linux only: the window's X hides it to the tray instead of quitting.
+    pub close_to_tray: bool,
     /// Update channel: false = releases only, true = pre-releases only.
     pub update_prerelease: bool,
     /// Scan the network on a timer, so devices whose IP changed are found again.
@@ -102,6 +108,9 @@ impl Default for Settings {
             confirm_all_off: true,
             show_details: true,
             check_updates_on_launch: true,
+            start_with_system: false,
+            start_minimized: false,
+            close_to_tray: false,
             update_prerelease: false,
             auto_scan: false,
             auto_scan_interval: 60,

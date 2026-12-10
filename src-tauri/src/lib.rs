@@ -2,6 +2,8 @@
 mod logger;
 mod cloud;
 mod config;
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+mod desktop;
 mod kasa;
 mod scan;
 mod share;
@@ -268,7 +270,15 @@ fn get_config(state: State<'_, AppState>) -> Config {
 }
 
 #[tauri::command]
-fn save_settings(state: State<'_, AppState>, settings: Settings) -> Result<Config, String> {
+fn save_settings(app: tauri::AppHandle, state: State<'_, AppState>, settings: Settings) -> Result<Config, String> {
+    // Add or remove the start-with-system entry first: if that fails, the
+    // setting isn't saved, so it never claims something that isn't true.
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    if settings.start_with_system != state.config().settings.start_with_system {
+        desktop::set_autostart(&app, settings.start_with_system)?;
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+    let _ = app;
     state.update(|c| c.settings = settings)
 }
 
@@ -714,8 +724,14 @@ async fn install_update(app: tauri::AppHandle, version: String, prerelease: bool
 }
 
 #[tauri::command]
-fn app_info(state: State<'_, AppState>) -> Value {
+fn app_info(app: tauri::AppHandle, state: State<'_, AppState>) -> Value {
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    let tray = desktop::tray_available(&app);
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+    let tray = { let _ = app; false };
     serde_json::json!({
+        // Whether a tray icon is showing (Settings greys out the tray options without one).
+        "tray": tray,
         "version": env!("CARGO_PKG_VERSION"),
         "repo": REPO,
         "config_dir": state.dir.display().to_string(),
@@ -907,7 +923,17 @@ fn migrate_old_config(dir: &std::path::Path) -> bool {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let builder = tauri::Builder::default().plugin(tauri_plugin_opener::init());
+    let builder = tauri::Builder::default();
+    // One running copy: opening the app again shows this window instead.
+    // Must be the first plugin. A launch at login while it's already running
+    // leaves the window alone.
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+        if !args.iter().any(|a| a == desktop::AUTOSTART_ARG) {
+            desktop::show(app);
+        }
+    }));
+    let builder = builder.plugin(tauri_plugin_opener::init());
     // The QR scanner uses the camera, which only phones have.
     #[cfg(mobile)]
     let builder = builder.plugin(tauri_plugin_barcode_scanner::init());
@@ -925,6 +951,17 @@ pub fn run() {
             }
             info!("Loaded {} device(s)", cfg.devices.len());
             updates::cleanup_after_update(app.handle());
+            // The window starts hidden (tauri.conf.json) so "Start minimized"
+            // never flashes it. Everything else shows it here.
+            #[cfg(any(target_os = "windows", target_os = "linux"))]
+            let hidden = desktop::setup(app.handle(), &cfg.settings);
+            #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+            let hidden = false;
+            if hidden {
+                info!("Started minimized to the tray");
+            } else if let Some(w) = app.get_webview_window("main") {
+                let _ = w.show();
+            }
             app.manage(AppState {
                 dir,
                 cfg: Mutex::new(cfg),
@@ -933,6 +970,21 @@ pub fn run() {
                 firewall_open: Mutex::new(None),
             });
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            // "Close to the system tray": the X hides the window instead of
+            // quitting. Only with a tray icon to bring it back from.
+            #[cfg(any(target_os = "windows", target_os = "linux"))]
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                let app = window.app_handle();
+                let to_tray = app.try_state::<AppState>().is_some_and(|s| s.config().settings.close_to_tray);
+                if to_tray && desktop::tray_available(app) {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
+            #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+            let _ = (window, event);
         })
         .invoke_handler(tauri::generate_handler![
             get_config,

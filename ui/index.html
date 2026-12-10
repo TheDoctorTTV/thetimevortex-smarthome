@@ -130,6 +130,13 @@
               <label class="check"><input type="checkbox" id="set-details"><span></span>Show IP and protocol on cards</label>
               <label class="check"><input type="checkbox" id="set-updates"><span></span>Check for updates on launch</label>
             </div>
+            <!-- Windows and Linux only (renderSettings). See "System tray" in Docs.md. -->
+            <div class="checks" id="desktop-checks" hidden>
+              <label class="check"><input type="checkbox" id="set-autostart"><span></span>Start with the system</label>
+              <label class="check"><input type="checkbox" id="set-minimized"><span></span>Start minimized</label>
+              <label class="check"><input type="checkbox" id="set-closetray"><span></span>Close to the system tray</label>
+            </div>
+            <p class="hint tray-hint" id="tray-hint" hidden>No system tray found, so the app can't hide there.</p>
           </div>
         </details>
 

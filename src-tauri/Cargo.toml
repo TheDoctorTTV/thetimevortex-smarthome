@@ -10,11 +10,20 @@ edition = "2021"
 name = "thetimevortex_smarthome_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
+[features]
+# Windows tray icon (desktop.rs). build-windows.sh turns it on. It can't sit
+# under [target.'cfg(windows)'] instead: the Tauri CLI reads tauri's features
+# from every target table, sees tray-icon in Linux builds too, and then
+# demands libappindicator for the AppImage, which the Linux tray (ksni)
+# doesn't use.
+windows-tray = ["tauri/tray-icon"]
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = [] }
+# image-png: the tray icon is decoded from icons/128x128.png (desktop.rs).
+tauri = { version = "2", features = ["image-png"] }
 tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -50,6 +59,23 @@ qrcode = { version = "0.15", default-features = false, features = [
     "std",
     "svg",
 ] }
+
+# Tray icon, one running copy, and start with the system (desktop.rs).
+[target.'cfg(any(target_os = "windows", target_os = "linux"))'.dependencies]
+tauri-plugin-single-instance = "2"
+
+# Linux tray: talks StatusNotifierItem over D-Bus directly. Tauri's own tray
+# uses libappindicator there, which never reports left clicks, so clicking
+# the icon couldn't show/hide the window. Same crate as Asset Extractor.
+[target.'cfg(target_os = "linux")'.dependencies]
+ksni = { version = "0.3.7", default-features = false, features = [
+    "async-io",
+    "blocking",
+] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+# Start with Windows: the HKCU ...\CurrentVersion\Run registry value.
+winreg = "0.55"
 
 # Camera QR scanner for "Scan share code" (phones only).
 [target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]

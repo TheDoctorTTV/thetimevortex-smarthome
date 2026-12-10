@@ -252,6 +252,8 @@ select option { background: var(--deep); }
 .checks { display: flex; flex-wrap: wrap; gap: 14px 28px; margin-top: 18px; }
 .check { display: inline-flex; align-items: center; gap: 9px; font-size: 12.5px; cursor: pointer; user-select: none; }
 .check input { display: none; }
+.check:has(input:disabled) { opacity: .5; cursor: default; }
+.tray-hint { margin: 12px 0 0; }
 .check span {
   width: 17px; height: 17px; border-radius: 50%; background: var(--accent2); position: relative;
   box-shadow: var(--shadow); transition: background .15s; flex: none;
