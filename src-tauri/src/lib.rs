@@ -373,15 +373,17 @@ fn remove_group(state: State<'_, AppState>, id: String) -> Result<Config, String
     state.update(|c| c.groups.retain(|g| g.id != id))
 }
 
+/// Put the devices in this order (drag to reorder on Home). The whole order
+/// is sent at once, after the drop.
 #[tauri::command]
-fn move_device(state: State<'_, AppState>, id: String, delta: i32) -> Result<Config, String> {
-    state.update(|c| {
-        if let Some(i) = c.devices.iter().position(|d| d.id == id) {
-            let j = (i as i32 + delta).clamp(0, c.devices.len() as i32 - 1) as usize;
-            let d = c.devices.remove(i);
-            c.devices.insert(j, d);
-        }
-    })
+fn reorder_devices(state: State<'_, AppState>, ids: Vec<String>) -> Result<Config, String> {
+    state.update(|c| config::reorder_by(&mut c.devices, &ids, |d| &d.id))
+}
+
+/// Same for the group tiles, which have their own order before the devices.
+#[tauri::command]
+fn reorder_groups(state: State<'_, AppState>, ids: Vec<String>) -> Result<Config, String> {
+    state.update(|c| config::reorder_by(&mut c.groups, &ids, |g| &g.id))
 }
 
 #[derive(Serialize)]
@@ -937,7 +939,8 @@ pub fn run() {
             save_settings,
             save_device,
             remove_device,
-            move_device,
+            reorder_devices,
+            reorder_groups,
             save_group,
             remove_group,
             device_status,

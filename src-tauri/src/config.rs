@@ -186,3 +186,25 @@ impl Config {
         std::fs::rename(&tmp, Self::path(dir)).map_err(|e| e.to_string())
     }
 }
+
+/// Sorts `items` into the order of `ids`. Items whose ID isn't listed keep
+/// their old order after the listed ones, and unknown IDs are ignored, so a
+/// stale list from the UI can never lose or duplicate anything.
+pub fn reorder_by<T>(items: &mut Vec<T>, ids: &[String], id: impl Fn(&T) -> &String) {
+    let rank = |t: &T| ids.iter().position(|x| x == id(t)).unwrap_or(usize::MAX);
+    // sort_by_key is stable: unlisted items (all usize::MAX) stay in order.
+    items.sort_by_key(|t| rank(t));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reorders_by_ids() {
+        let mut v: Vec<String> = ["a", "b", "c", "d"].iter().map(|s| s.to_string()).collect();
+        let ids: Vec<String> = ["c", "a", "zzz"].iter().map(|s| s.to_string()).collect();
+        reorder_by(&mut v, &ids, |s| s);
+        assert_eq!(v, ["c", "a", "b", "d"]);
+    }
+}

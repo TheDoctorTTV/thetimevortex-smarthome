@@ -89,8 +89,9 @@ every platform. CSS rearranges it based on the screen width:
     instead of filling the left side. On mobile, tiles are two per row at full
     width.
   - **Edit mode** (✎, which turns into ✓ while on): tiles get a dashed
-    outline, the power button is replaced by ‹ › to reorder (`move_device`),
-    and tapping a tile opens the **device editor** sheet (edit or remove). A
+    outline, the power button is replaced by a grip to
+    [drag to reorder](#drag-to-reorder), and tapping a tile opens the
+    **device editor** sheet (edit or remove). A
     tile also says what's still missing ("Needs local key and IP address").
     All off / All on are hidden while editing. Leaving Home ends edit mode.
   - **All off / All on** sit centered below the grid and are hidden when
@@ -403,8 +404,8 @@ group has no status of its own, so the tile works it out from its members:
 - **Tap:** opens the light panel for the group (`openGroupLight`), if at
   least one member is a light that has answered. A group of plugs only has
   its ⏻.
-- **Edit mode:** tapping the tile opens the group editor. Groups aren't
-  reordered with ‹ ›.
+- **Edit mode:** tapping the tile opens the group editor. Its grip drags it
+  among the other groups ([Drag to reorder](#drag-to-reorder)).
 
 **Group editor** (`#group-modal`): opened from **New group** in the ＋
 sheet, or by tapping a group tile in edit mode. It has a name and a
@@ -431,6 +432,51 @@ that are lights:
   (matched by ID). It never removes a group. Members that don't exist after
   the import are dropped by `tidy_groups`.
 - The import preview and toast also count groups.
+
+## Drag to reorder
+
+In edit mode every tile has a grip (`.drag-handle`) in its corner instead
+of ⏻. It's modelled on the link editor of the TheTimeVortex website
+(`pages/creators/edit.html`). Code: the "drag to reorder" section of
+`app.js`.
+
+```
+press the grip ─▶ ghost: a copy of the tile follows the finger (keeps the
+                  grab offset, lifted to 105 % with a big shadow)
+                  hole: the tile itself stays in the grid, empty and dashed
+move ──────────▶ the tile under the finger decides where the hole goes:
+                  near its middle height its left/right half decides,
+                  otherwise above/below (works for a grid). The other
+                  tiles slide to their new places (FLIP, 240 ms).
+                  Within 70 px of the top or bottom (on phones: of the tab
+                  bar) the page scrolls, faster closer to the edge.
+release ───────▶ the ghost glides into the hole (220 ms), then one
+                  reorder_devices / reorder_groups call saves the order
+Esc ───────────▶ all tiles slide back, nothing is saved
+```
+
+- **Only the grip takes the finger.** It has `touch-action: none`, so
+  dragging it doesn't scroll, while swiping anywhere else on a tile still
+  scrolls the page. That matters on a phone, where the grid fills the
+  screen in edit mode.
+- **Not the browser's drag and drop.** HTML5 `draggable` doesn't work with
+  touch in Android's WebView, so it uses pointer events, which work for
+  mouse and touch alike.
+- **Groups and devices are sorted separately.** Group tiles stay before the
+  device tiles, and a tile only trades places with tiles of its own kind.
+  Dropping a group past the last group leaves it last among the groups.
+- **Home doesn't redraw mid-drag.** `renderHome` skips rebuilding the grid
+  while `dragging` is set, otherwise a status refresh would throw away the
+  tile under the finger. The drop renders everything again.
+- **Saving.** `reorder_devices(ids)` / `reorder_groups(ids)` (`lib.rs`) take
+  the whole new order. `config::reorder_by` sorts by it: IDs it doesn't
+  know are ignored, and items not in the list keep their order at the end,
+  so a stale list can't lose or duplicate anything. It replaced
+  `move_device`.
+- **Keyboard.** On a focused grip, ←/↑ move the tile one place earlier and
+  →/↓ one place later, with the same slide. It's saved straight away and
+  the grip keeps focus.
+- If the user has reduced motion turned on, nothing slides or glides.
 
 ## Light panel
 

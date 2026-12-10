@@ -27,6 +27,11 @@ const OUTLET_SVG =
 // Two overlapping squares, for group tiles.
 const GROUP_SVG =
   '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="8.5" width="11" height="11" rx="3"/><path d="M9.5 5.5a2.5 2.5 0 0 1 2.5-2h6a2.5 2.5 0 0 1 2.5 2.5v6a2.5 2.5 0 0 1-2 2.45"/></svg>';
+// Grip (☰-style dots), the drag handle on tiles in edit mode.
+const GRIP_SVG =
+  '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01"/></svg>';
+const gripButton = (label) =>
+  `<button type="button" class="drag-handle" title="Drag to reorder (or use the arrow keys)" aria-label="Move ${esc(label)}">${GRIP_SVG}</button>`;
 // Light bulb, for devices that report themselves as a bulb or light strip.
 const BULB_SVG =
   '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18h6M10 21h4"/><path d="M12 3a6 6 0 0 0-3.6 10.8c.7.6 1.1 1.3 1.1 2.2h5c0-.9.4-1.6 1.1-2.2A6 6 0 0 0 12 3z"/></svg>';
@@ -485,7 +490,7 @@ function groupTile(g) {
   const litLights = sts.filter((st) => st.on === true && st.light);
   if (litLights.length && litLights.every((st) => st.light.circadian)) state += " · Auto";
   if (lit?.light.dimmable) state += ` · ${lit.light.shade.brightness} %`;
-  const corner = editMode ? "" :
+  const corner = editMode ? gripButton(g.name) :
     `<button class="power ${on ? "on" : ""}" data-group-power="${esc(g.id)}" ${isBusy ? "disabled" : ""}
        title="${on ? "Turn all off" : "Turn all on"}">${isBusy ? '<span class="spin"></span>' : POWER_SVG}</button>`;
   const below = editMode ? `<div class="meta">Tap to edit</div>`
@@ -512,6 +517,205 @@ async function setGroupPower(gid) {
   await Promise.all(g.members.filter((id) => cfg.devices.some((d) => d.id === id)).map((id) => setPower(id, !anyOn)));
 }
 
+/* ---------------------------------------------------- drag to reorder
+   Edit mode puts a grip (.drag-handle) in each tile's corner. Modelled on
+   the link editor on the TheTimeVortex website (pages/creators/edit.html):
+
+     press the grip ─▶ a copy of the tile (the "ghost") follows the finger,
+                       keeping the grab offset; the tile itself stays in the
+                       grid as an empty dashed "hole" (.drag-hole)
+     move ──────────▶ the tile under the finger decides where the hole goes:
+                       near its middle height, the left/right half decides,
+                       otherwise above/below (so it works in a grid). The
+                       other tiles slide to their new places (FLIP)
+                       Near the top or bottom edge the page scrolls.
+     release ───────▶ the ghost glides into the hole, then the new order is
+                       saved in one request (reorder_devices / reorder_groups)
+     Esc ───────────▶ everything slides back and the ghost returns
+
+   Groups and devices are sorted separately (groups stay first), so a tile
+   only trades places with tiles of its own kind. Only the grip takes the
+   finger (touch-action: none), so the rest of the page still scrolls.
+   With the keyboard, arrow keys on a focused grip move the tile one step. */
+
+let dragging = null; // the running drag, see startTileDrag
+
+const tileKind = (el) => (el.dataset.group ? "group" : "tile");
+const tileId = (el) => el.dataset.group || el.dataset.tile;
+const kindTiles = (kind) => $$(`#plug-grid .plug[data-${kind}]`);
+
+/* FLIP: note where every tile is (including any slide still running),
+   change the DOM, then animate each tile from its old place to its new one. */
+function animateTileReorder(mutate) {
+  const tiles = $$("#plug-grid .plug");
+  const before = new Map(tiles.map((el) => [el, el.getBoundingClientRect()]));
+  mutate();
+  for (const el of tiles) {
+    el.getAnimations().forEach((a) => a.cancel());
+    const a = before.get(el), b = el.getBoundingClientRect();
+    const dx = a.left - b.left, dy = a.top - b.top;
+    if (!dx && !dy) continue;
+    el.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: "none" }],
+      { duration: reduceMotion() ? 0 : 240, easing: "cubic-bezier(.2,0,0,1)" });
+  }
+}
+
+// Where the hole goes when the finger is over `target`: before it, or before
+// its next sibling. Same rule as the website.
+function dropReference(target, x, y) {
+  const r = target.getBoundingClientRect();
+  const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+  const sameRow = Math.abs(y - cy) <= r.height * 0.35;
+  const after = sameRow ? x > cx : y > cy;
+  return after ? target.nextElementSibling : target;
+}
+
+function startTileDrag(tile, e) {
+  const r = tile.getBoundingClientRect();
+  const ghost = tile.cloneNode(true);
+  ghost.classList.add("drag-ghost");
+  ghost.removeAttribute("data-tile");
+  ghost.removeAttribute("data-group");
+  Object.assign(ghost.style, { width: `${r.width}px`, height: `${r.height}px` });
+  document.body.append(ghost);
+  dragging = {
+    tile, ghost, kind: tileKind(tile),
+    order: kindTiles(tileKind(tile)).map(tileId), // to tell if anything changed
+    all: $$("#plug-grid .plug"),                  // to put it all back on Esc
+    dx: e.clientX - r.left, dy: e.clientY - r.top,
+    x: e.clientX, y: e.clientY, scroll: null,
+  };
+  moveGhost();
+  if (!reduceMotion()) ghost.animate([{ scale: 1 }, { scale: 1.05 }], { duration: 160, easing: "ease-out" });
+  tile.classList.add("drag-hole");
+  document.body.classList.add("reordering");
+  document.addEventListener("pointermove", onTileDragMove);
+  document.addEventListener("pointerup", onTileDragEnd);
+  document.addEventListener("pointercancel", onTileDragEnd);
+  document.addEventListener("keydown", onTileDragKey, true);
+}
+
+function moveGhost() {
+  const d = dragging;
+  d.ghost.style.transform = `translate3d(${d.x - d.dx}px, ${d.y - d.dy}px, 0)`;
+}
+
+// Scroll while the finger is near the top or bottom (on phones, the top of
+// the tab bar counts as the bottom). Keeps going while it's held there.
+function autoScroll() {
+  const d = dragging;
+  if (!d) return;
+  const edge = 70, maxStep = 18;
+  const nav = matchMedia("(max-width: 720px)").matches ? $(".nav").getBoundingClientRect().top : innerHeight;
+  const bottom = Math.min(innerHeight, nav);
+  let step = 0;
+  if (d.y < edge) step = -Math.ceil(((edge - d.y) / edge) * maxStep);
+  else if (d.y > bottom - edge) step = Math.ceil(((d.y - (bottom - edge)) / edge) * maxStep);
+  if (!step) { d.scroll = null; return; }
+  window.scrollBy(0, step);
+  placeHole();
+  d.scroll = requestAnimationFrame(autoScroll);
+}
+
+// Moves the hole to wherever the finger is now.
+function placeHole() {
+  const d = dragging;
+  const target = document.elementFromPoint(d.x, d.y)?.closest("#plug-grid .plug");
+  if (!target || target === d.tile || tileKind(target) !== d.kind) return;
+  const ref = dropReference(target, d.x, d.y);
+  // Before itself or before its own next tile = where it already is.
+  if (ref === d.tile || ref === d.tile.nextElementSibling) return;
+  // Groups come first in the grid: dropping after the last group gives the
+  // first device tile as ref, which still keeps the hole among the groups.
+  animateTileReorder(() => $("#plug-grid").insertBefore(d.tile, ref));
+}
+
+function onTileDragMove(e) {
+  const d = dragging;
+  if (!d) return;
+  d.x = e.clientX;
+  d.y = e.clientY;
+  moveGhost();
+  placeHole();
+  if (!d.scroll) d.scroll = requestAnimationFrame(autoScroll);
+}
+
+// Escape: everything back where it was.
+function onTileDragKey(e) {
+  if (e.key !== "Escape" || !dragging) return;
+  e.preventDefault();
+  e.stopPropagation();
+  const all = dragging.all;
+  animateTileReorder(() => all.forEach((el) => $("#plug-grid").append(el)));
+  onTileDragEnd(null, true);
+}
+
+// Release (or Esc): glide the ghost into the hole, then save if the order changed.
+function onTileDragEnd(_e, cancelled = false) {
+  const d = dragging;
+  if (!d) return;
+  document.removeEventListener("pointermove", onTileDragMove);
+  document.removeEventListener("pointerup", onTileDragEnd);
+  document.removeEventListener("pointercancel", onTileDragEnd);
+  document.removeEventListener("keydown", onTileDragKey, true);
+  if (d.scroll) cancelAnimationFrame(d.scroll);
+  const to = d.tile.getBoundingClientRect();
+  const land = () => {
+    d.ghost.remove();
+    d.tile.classList.remove("drag-hole");
+    document.body.classList.remove("reordering");
+    dragging = null;
+    const order = kindTiles(d.kind).map(tileId);
+    if (!cancelled && order.join() !== d.order.join()) saveTileOrder(d.kind, order);
+    else renderHome(); // catch up on anything that changed meanwhile
+  };
+  if (reduceMotion()) return land();
+  d.ghost.animate([
+    { transform: d.ghost.style.transform, scale: 1.05 },
+    { transform: `translate3d(${to.left}px, ${to.top}px, 0)`, scale: 1 },
+  ], { duration: 220, easing: "cubic-bezier(.2,.9,.25,1)", fill: "forwards" }).onfinish = land;
+}
+
+async function saveTileOrder(kind, ids) {
+  try {
+    cfg = await invoke(kind === "group" ? "reorder_groups" : "reorder_devices", { ids });
+  } catch (e) {
+    toast(errText(e), true);
+  }
+  renderHome(); // also puts things back if saving failed
+}
+
+// Arrow keys on a focused grip: one step earlier (←/↑) or later (→/↓).
+function moveTileByKey(handle, key) {
+  const tile = handle.closest(".plug");
+  const kind = tileKind(tile);
+  const list = kindTiles(kind);
+  const i = list.indexOf(tile);
+  const j = i + (key === "ArrowLeft" || key === "ArrowUp" ? -1 : 1);
+  if (j < 0 || j >= list.length) return;
+  const ids = list.map(tileId);
+  [ids[i], ids[j]] = [ids[j], ids[i]];
+  animateTileReorder(() => $("#plug-grid").insertBefore(tile, j < i ? list[j] : list[j].nextElementSibling));
+  const id = tileId(tile);
+  saveTileOrder(kind, ids).then(() => $(`#plug-grid .plug[data-${kind}="${CSS.escape(id)}"] .drag-handle`)?.focus());
+}
+
+function wireTileDrag() {
+  const grid = $("#plug-grid");
+  grid.addEventListener("pointerdown", (e) => {
+    const h = e.target.closest(".drag-handle");
+    if (!h || e.button !== 0 || dragging) return;
+    e.preventDefault();
+    startTileDrag(h.closest(".plug"), e);
+  });
+  grid.addEventListener("keydown", (e) => {
+    const h = e.target.closest(".drag-handle");
+    if (!h || !["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)) return;
+    e.preventDefault();
+    moveTileByKey(h, e.key);
+  });
+}
+
 function renderHome() {
   const devs = cfg.devices;
   $("#home-empty").hidden = devs.length > 0;
@@ -522,7 +726,9 @@ function renderHome() {
   $("#plug-grid").classList.toggle("editing", editMode);
   const details = cfg.settings.show_details;
 
-  $("#plug-grid").innerHTML = (cfg.groups || []).map(groupTile).join("") + devs.map((d, i) => {
+  // Not while a tile is being dragged: that would throw away the tile under
+  // the finger. The drop renders everything again.
+  if (!dragging) $("#plug-grid").innerHTML = (cfg.groups || []).map(groupTile).join("") + devs.map((d, i) => {
     const st = status[d.id];
     const isBusy = busy.has(d.id);
     const on = st?.on === true;
@@ -540,13 +746,10 @@ function renderHome() {
     const extra = d.protocol === "tuya" ? (tuyaVer ? `v${tuyaVer}` : "") : st?.model || "";
     const meta = details ? [d.ip || "no IP", d.protocol ? `${protoName(d.protocol)}${extra ? " " + extra : ""}` : null].filter(Boolean).join(" · ") : "";
     const icon = ["bulb", "strip"].includes(st?.kind) ? BULB_SVG : OUTLET_SVG;
-    // Edit mode: arrows instead of the power button, and what's still missing.
+    // Edit mode: the drag handle instead of the power button, and what's still missing.
     const missing = !d.protocol ? ["a protocol"] : [d.protocol === "tuya" && !d.key && "local key", !d.ip && "IP address"].filter(Boolean);
     const corner = editMode
-      ? `<div class="order">
-           <button data-move="-1" data-id="${esc(d.id)}" ${i === 0 ? "disabled" : ""} title="Move earlier">‹</button>
-           <button data-move="1" data-id="${esc(d.id)}" ${i === devs.length - 1 ? "disabled" : ""} title="Move later">›</button>
-         </div>`
+      ? gripButton(label(d))
       : `<button class="power ${on ? "on" : ""}" data-id="${esc(d.id)}" ${isBusy ? "disabled" : ""}
            title="${on ? "Turn off" : "Turn on"}">${isBusy ? '<span class="spin"></span>' : POWER_SVG}</button>`;
     const below = editMode
@@ -2115,15 +2318,10 @@ function wire() {
   });
 
   // Home: normal mode switches devices; edit mode reorders or opens the editor.
+  wireTileDrag();
   $("#plug-grid").addEventListener("click", async (e) => {
     if (editMode) {
-      const mv = e.target.closest("[data-move]");
-      if (mv) {
-        if (mv.disabled) return;
-        cfg = await invoke("move_device", { id: mv.dataset.id, delta: Number(mv.dataset.move) });
-        renderAll();
-        return;
-      }
+      if (e.target.closest(".drag-handle")) return; // dragging, not editing
       const gt = e.target.closest("[data-group]");
       if (gt) return openGroupEditor(gt.dataset.group);
       const tile = e.target.closest("[data-tile]");
@@ -2386,10 +2584,12 @@ function demoInvoke(cmd, args = {}) {
       return Promise.resolve(clone(D.cfg));
     }
     case "remove_group": D.cfg.groups = D.cfg.groups.filter((g) => g.id !== args.id); return Promise.resolve(clone(D.cfg));
-    case "move_device": {
-      const a = D.cfg.devices, i = a.findIndex((x) => x.id === args.id), j = Math.max(0, Math.min(a.length - 1, i + args.delta));
-      a.splice(j, 0, a.splice(i, 1)[0]);
-      return Promise.resolve(clone(D.cfg));
+    case "reorder_devices":
+    case "reorder_groups": {
+      const key = cmd === "reorder_groups" ? "groups" : "devices";
+      const rank = (x) => { const i = args.ids.indexOf(x.id); return i < 0 ? Infinity : i; };
+      D.cfg[key] = [...D.cfg[key]].sort((a, b) => rank(a) - rank(b));
+      return wait(150).then(() => clone(D.cfg));
     }
     case "scan_network": {
       const saved = (id) => D.cfg.devices.some((d) => d.id === id);

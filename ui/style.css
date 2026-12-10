@@ -289,13 +289,30 @@ select option { background: var(--deep); }
 /* Edit mode: dashed outline, the whole tile is a button. */
 .tile-grid.editing .plug { cursor: pointer; border: 1px dashed color-mix(in srgb, var(--accent) 75%, transparent); }
 .tile-grid.editing .plug:hover { background: color-mix(in srgb, var(--accent) 10%, var(--tile)); }
-.plug .order { display: flex; gap: 6px; }
-.plug .order button {
-  width: 32px; height: 32px; border-radius: 50%; border: 1px solid rgba(255,255,255,.3); background: transparent;
-  color: #fff; font-size: 18px; line-height: 1; cursor: pointer; display: grid; place-items: center; padding: 0 0 2px;
+/* Drag to reorder (app.js, "drag to reorder"). The grip is the only part
+   that takes the finger (touch-action: none), so the page still scrolls
+   when you swipe on the rest of a tile. */
+.drag-handle {
+  width: 34px; height: 34px; border-radius: 50%; border: 1px solid rgba(255,255,255,.3);
+  background: rgba(255,255,255,.06); color: #fff; display: grid; place-items: center; padding: 0;
+  cursor: grab; touch-action: none; flex: none; transition: border-color .15s, background .15s;
 }
-.plug .order button:hover:not(:disabled) { border-color: rgba(255,255,255,.7); }
-.plug .order button:disabled { opacity: .3; cursor: default; }
+.drag-handle:hover { border-color: rgba(255,255,255,.7); background: rgba(255,255,255,.12); }
+.drag-handle:focus-visible { outline: none; box-shadow: 0 0 0 2px rgba(255,255,255,.5); }
+.drag-handle svg { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 3.2; stroke-linecap: round; }
+/* The tile's own spot while it's being dragged: an empty dashed slot. */
+.tile-grid .plug.drag-hole {
+  background: transparent; box-shadow: none;
+  border: 2px dashed color-mix(in srgb, var(--accent) 65%, transparent);
+}
+.plug.drag-hole > * { visibility: hidden; }
+/* The copy that follows the finger: lifted, above everything. */
+.plug.drag-ghost {
+  position: fixed; left: 0; top: 0; margin: 0; z-index: 50; pointer-events: none;
+  scale: 1.05; box-shadow: 0 18px 44px rgba(0,0,0,.55);
+  border: 1px solid color-mix(in srgb, var(--accent) 75%, transparent);
+}
+body.reordering, body.reordering * { cursor: grabbing !important; user-select: none; }
 .plug .warnline { font-size: 11px; color: var(--warn); margin-top: 5px; }
 .plug.on { border-color: color-mix(in srgb, var(--accent) 70%, transparent); background: color-mix(in srgb, var(--accent) 14%, var(--tile)); }
 .plug-top { display: flex; align-items: flex-start; justify-content: space-between; margin-bottom: auto; }
@@ -552,7 +569,7 @@ html.scanning .app, html.scanning .modal, html.scanning body::before { visibilit
   .banner { gap: 16px; padding: 14px 18px; border-radius: 20px; margin-bottom: 14px; }
   .ban-big span { font-size: 30px; }
   .ban-stats { gap: 18px; }
-  .plug .order button { width: 30px; height: 30px; }
+  .drag-handle { width: 32px; height: 32px; }
   .theme-grid { grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); }
   .actions .btn { flex: 1; justify-content: center; }
   .console { height: 52vh; }

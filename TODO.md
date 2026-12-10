@@ -2,6 +2,6 @@
 
 - [x] Improve UI
 - [x] Allow lights to be grouped together
-- [ ] Drag items to reorder in edit mode (like the links on TheTimeVortex website's editor page)
+- [x] Drag items to reorder in edit mode (like the links on TheTimeVortex website's editor page)
 - [x] Auto color temperature for lights based on time of day
 - [x] Replace the light color picker with a more modern one
