@@ -15,5 +15,3 @@
 
 # Local-only helper scripts
 /install-android.sh
-/build-linux-distrobox.sh
-/build-all-.sh

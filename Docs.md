@@ -219,7 +219,8 @@ Background scans only show a toast when an IP changed.
 | Script | Job |
 |---|---|
 | `setup-deps.sh [linux] [windows] [android]` | Installs what the builds need (safe to re-run) |
-| `build-linux.sh` / `build-windows.sh` / `build-android.sh` | Build one platform, no checks |
+| `build-linux.sh` | AppImage, built inside a Debian 13 distrobox (creates the box and its packages if missing) |
+| `build-windows.sh` / `build-android.sh` | Build one platform, no checks |
 | `build-all.sh` | All three, stops at a failure |
 | `build-common.sh` | Shared helpers, `VERSION`, Android paths, `find_java` |
 
@@ -227,6 +228,36 @@ Background scans only show a toast when an IP changed.
 `pkgs_for`, `pkg_install`). To add a distro, add a case to each. For Android
 it also runs `cargo tauri android init` and creates the signing key, only if
 they're missing.
+
+**AppImage: built in a Debian 13 distrobox.** An AppImage bundles libraries
+from the machine it's built on (and links against its glibc), so it only runs
+on distros at least as new as that machine. To keep one fixed baseline,
+`build-linux.sh` always builds inside a distrobox:
+
+1. On the host (`CONTAINER_ID` not set), it creates the box `Debian` from
+   `quay.io/toolbx-images/debian-toolbox:13` if it doesn't exist yet, then
+   runs itself inside it with `distrobox enter`. `BOX=<name>` uses another box.
+2. In the box, it runs `setup-deps.sh linux` if webkit2gtk-4.1 or the Tauri
+   CLI is missing, then builds.
+
+distrobox shares `$HOME`, so the box uses the same project folder,
+`~/.cargo` (Rust and the Tauri CLI) and `src-tauri/target`. On the host,
+`setup-deps.sh linux` only installs distrobox and podman (unless docker is
+already installed). Debian 13 has glibc 2.41, and the current AppImage needs
+glibc 2.39 or newer, so it runs on Ubuntu 24.04-based distros and newer. The
+Windows and Android builds still run on the host.
+
+**AppImage: bundled `libgpg-error`.** linuxdeploy bundles `libgcrypt.so.20`
+(needed by webkit2gtk and libsecret) but skips `libgpg-error.so.0`, which is
+on its exclude list. libgcrypt then pairs with the host's libgpg-error. On a
+host with an older one, it fails at startup with
+`undefined symbol: gpgrt_add_post_log_func` (seen on Zorin OS 18, which is
+based on Ubuntu 24.04 and has libgpg-error 1.47, with the libgcrypt 1.11.0
+from a Debian trixie build). `bundle.linux.appimage.files` in
+`tauri.conf.json` copies the build machine's `libgpg-error.so.0` into the
+AppImage's `usr/lib`, so the two always match. libgpg-error is backward
+compatible, so the newer copy is safe on older hosts. The source path is the
+Debian one, which is always right because the build runs in the Debian box.
 
 ## Opening links
 

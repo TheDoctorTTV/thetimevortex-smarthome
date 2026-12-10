@@ -75,7 +75,15 @@ fi
 # ================================================================ linux
 setup_linux() {
   say "Checking Linux build dependencies…"
-  pkg-config --exists webkit2gtk-4.1 2>/dev/null || pkg_install linux-libs
+  if [[ -z "${CONTAINER_ID:-}" ]]; then
+    # On the host: build-linux.sh builds inside a Debian distrobox, so the
+    # host only needs distrobox and a container engine. The box gets its own
+    # packages the first time build-linux.sh runs in it.
+    command -v distrobox >/dev/null || pkg_install distrobox
+    command -v podman >/dev/null || command -v docker >/dev/null || pkg_install podman
+  else
+    pkg-config --exists webkit2gtk-4.1 2>/dev/null || pkg_install linux-libs
+  fi
 }
 
 # ================================================================ windows

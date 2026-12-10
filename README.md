@@ -62,6 +62,10 @@ The build scripts only build. Install what they need once, with
 ./setup-deps.sh linux android   # or just some
 ```
 
+The Linux build runs inside a Debian 13 [distrobox](https://distrobox.it)
+so the AppImage works on older distros too. `build-linux.sh` creates the box
+the first time it runs.
+
 The Windows build is a single portable `.exe`. It uses the
 WebView2 runtime that ships with Windows 10 and 11.
 
