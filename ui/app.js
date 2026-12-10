@@ -4,8 +4,18 @@
 
 const TAURI = window.__TAURI__;
 const invoke = TAURI ? TAURI.core.invoke : demoInvoke;
-const openUrl = (url) =>
-  TAURI ? invoke("plugin:opener|open_url", { url }).catch(() => {}) : window.open(url, "_blank");
+// Writes a line to the app's log (Debug → Console). Never awaited, never throws.
+const log = (level, message) => { invoke("log_ui", { level, message }).catch(() => {}); };
+
+// The backend logs the attempt and any failure (see open_link in lib.rs).
+function openUrl(url) {
+  if (!TAURI) return window.open(url, "_blank");
+  invoke("open_link", { url }).catch((e) => toast(`Couldn't open the link: ${errText(e)}`, true));
+}
+
+// Anything that slips through: shown nowhere else, so at least log it.
+window.addEventListener("error", (e) => log("ERROR", `${e.message} (${(e.filename || "").split("/").pop()}:${e.lineno})`));
+window.addEventListener("unhandledrejection", (e) => log("ERROR", `Unhandled: ${errText(e.reason)}`));
 
 const THEMES = [
   ["amethyst", "Amethyst"], ["cobalt", "Cobalt"], ["ruby", "Ruby"], ["graphite", "Graphite"],
@@ -70,6 +80,7 @@ function errText(e) {
 
 let toastTimer;
 function toast(msg, bad = false) {
+  log(bad ? "WARN" : "DEBUG", `Toast: ${msg}`);
   const t = $("#toast");
   t.textContent = msg;
   t.classList.toggle("bad", bad);
@@ -141,6 +152,7 @@ function showPage(name, from) {
   $$(".tabs .nav-item").forEach((b) => b.classList.toggle("active", b.dataset.page === tab));
   moveNavIndicator();
   if (name !== "home") setEditMode(false);
+  if (!prev || prev.id !== `page-${name}`) log("DEBUG", `Page: ${name}`);
   $$(".page").forEach((p) => p.classList.toggle("active", p.id === `page-${name}`));
   clearInterval(consoleTimer);
   if (name === "debug") {
@@ -804,7 +816,10 @@ async function refreshOne(id) {
 
 async function refreshAll() {
   if (!cfg.devices.length) return;
+  log("DEBUG", `Refreshing ${cfg.devices.length} device(s)`);
   await Promise.all(cfg.devices.map((d) => refreshOne(d.id)));
+  const down = cfg.devices.filter((d) => status[d.id] && !status[d.id].online).length;
+  log(down ? "INFO" : "DEBUG", `Refresh done: ${cfg.devices.length - down} reachable, ${down} not`);
   lastRefresh = new Date();
   await reloadConfig(); // versions may have been detected
   renderHome();
@@ -878,6 +893,7 @@ async function setAll(on) {
   if (!on && cfg.settings.confirm_all_off) {
     if (!(await confirmBox("Turn everything off?", `This switches off all ${cfg.devices.length} device(s).`, "Turn off"))) return;
   }
+  log("INFO", `All ${on ? "on" : "off"}: ${cfg.devices.length} device(s)`);
   await Promise.all(cfg.devices.map((d) => setPower(d.id, on)));
   lastRefresh = new Date();
   renderHome();
@@ -1832,6 +1848,17 @@ async function copyLog() {
   await copyText(logText(await invoke("get_logs")), "Log copied");
 }
 
+// Writes the log to a text file in Downloads (the backend picks the folder).
+async function saveLog() {
+  try {
+    const path = await invoke("save_log");
+    toast(`Log saved to ${path}`);
+  } catch (e) {
+    toast(`${errText(e)}. Use Copy all instead.`, true);
+  }
+  renderConsole(true);
+}
+
 /* ================================================================ debug
    A hidden tab, unlocked like Android's developer options: tap the icon on
    About 7 times. The unlock is remembered for this install only. */
@@ -2439,6 +2466,7 @@ function wire() {
   $("#about-icon").addEventListener("click", unlockTap);
   $("#btn-clear-log").onclick = async () => { await invoke("clear_logs"); renderConsole(true); };
   $("#btn-copy-log").onclick = copyLog;
+  $("#btn-save-log").onclick = (e) => withSpinner(e.currentTarget, saveLog);
   $("#dbg-keys").onchange = renderDebug;
   $("#btn-dbg-refresh").onclick = (e) => withSpinner(e.currentTarget, refreshAll);
   $("#btn-dbg-scan").onclick = (e) => {
@@ -2467,6 +2495,7 @@ function wire() {
   };
   // Tray menu → "Check for updates": the window is already shown by then.
   if (TAURI?.event) TAURI.event.listen("tray-check-updates", () => {
+    log("DEBUG", "Tray asked for an update check");
     showPage("about");
     withSpinner($("#btn-updates"), () => checkUpdates(false));
   });
@@ -2571,6 +2600,10 @@ function demoInvoke(cmd, args = {}) {
     }
     case "get_logs": return Promise.resolve(clone(D.logs));
     case "clear_logs": D.logs = []; return Promise.resolve();
+    case "log_ui":
+      D.logs.push({ time: new Date().toTimeString().slice(0, 8), level: args.level, message: `UI: ${args.message}` });
+      return Promise.resolve();
+    case "save_log": return Promise.reject("Demo mode: saving needs the real app");
     case "check_updates": {
       const rel = (version, relation, pre) => ({ version, name: version, date: "", url: "", relation,
         body: `## What's new in ${version}\n\n- Demo release notes with **bold**, \`code\` and a [link](https://github.com)\n- Second item\n\n---\n\nPlain paragraph text.`, asset_name: `TheTimeVortex-SmartHome-${version}-x86_64.AppImage`, asset_url: "https://example.invalid/demo" });

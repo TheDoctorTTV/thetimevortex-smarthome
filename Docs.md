@@ -61,6 +61,31 @@ Console (the log), Device status (raw `DeviceStatus` JSON), Config (local
 keys masked unless ticked), App info. **Copy debug report** copies it all
 with local keys always masked.
 
+### Log (Console card)
+
+The log lives in memory (`src-tauri/src/logger.rs`), the newest 3000 lines.
+Lines carry only the time, so a `── Wednesday, 2026-12-09 ──` line starts
+the log and comes again whenever the day changes.
+
+| Level | What goes there |
+|-------|-----------------|
+| DEBUG | Routine detail, shown dimmed: every device reply with how long it took (`Lamp (kasa, 10.0.0.53): read OK in 84 ms, on`), page changes, tray clicks, window hidden to the tray, toasts, the executable path, WebKit variables. |
+| INFO  | Things the user did or that changed: power and light changes, saved/removed devices and groups, reorders, every changed setting (`Setting close_to_tray: false → true`), tray menu items, links opened, start-with-system entries written or removed, a second launch showing the window, scans, imports, updates. Startup: version, OS, config folder, how it was started, AppImage path, desktop/session/GDK backend. |
+| WARN  | Something failed: device errors, error toasts, a link that couldn't be opened. |
+| ERROR | Cloud import failures, JavaScript errors and unhandled promise rejections. |
+
+- **The UI logs too**, through the `log_ui` command (`log()` in app.js).
+  Its lines start with `UI:`.
+- **Never logged:** local keys and the cloud secret. The cloud Access ID
+  only shows as "changed".
+- **Save** writes `SmartHome-log-<date>_<time>.txt`, with a header (version,
+  OS, time and time zone), to the Downloads folder and opens it in the file
+  manager. On Android it goes to the shared `Download` folder
+  (`/storage/emulated/0/Download`), since Tauri's `download_dir` there is
+  the app's private folder. Android 10 and older can't write there without a
+  permission. The error toast then points to Copy all.
+- **Opening links** is logged: see [Opening links](#opening-links).
+
 ## Device protocols
 
 Every device has a `protocol`: `tuya` (`tuya.rs`, local protocol 3.3–3.5),
@@ -202,6 +227,41 @@ Background scans only show a toast when an IP changed.
 `pkgs_for`, `pkg_install`). To add a distro, add a case to each. For Android
 it also runs `cargo tauri android init` and creates the signing key, only if
 they're missing.
+
+## Opening links
+
+Every link (tray menu, About, release notes) goes through `desktop::open_url`
+(`open_link` command from app.js; Android uses the opener plugin directly).
+Only `http://` and `https://` links are opened.
+
+**AppImage: clean environment.** The AppImage's GTK hook
+(`apprun-hooks/linuxdeploy-plugin-gtk.sh`) exports `GTK_PATH`,
+`GIO_MODULE_DIR`, `GSETTINGS_SCHEMA_DIR`, `GDK_PIXBUF_MODULE_FILE`,
+`GTK_IM_MODULE_FILE`, `GTK_THEME`, `XDG_DATA_DIRS` and more, all pointing at
+the AppImage's own Debian files, and `main.rs` sets `GDK_BACKEND` and
+`WEBKIT_*`. Child processes inherit all of it. Tested on KDE Wayland with a
+Flatpak browser (Zen) that wasn't running: `xdg-open` with that environment
+exits 0 and the browser never starts; with the session's environment it
+opens. The opener plugin can't change a child's environment, so inside an
+AppImage (`APPDIR` set) the app runs `xdg-open` itself after:
+
+- removing `GTK_THEME`, `GDK_BACKEND`, `WEBKIT_DISABLE_DMABUF_RENDERER`,
+  `WEBKIT_FORCE_DMABUF_RENDERER`, `APPDIR`, `APPIMAGE`, `ARGV0`, `OWD`,
+  `GTK_DATA_PREFIX`;
+- in folder lists (`XDG_DATA_DIRS`, `XDG_CONFIG_DIRS`, `PATH`,
+  `LD_LIBRARY_PATH`, `GI_TYPELIB_PATH`), dropping only the entries inside the
+  AppImage, so Flatpak's export folders stay and the browser's `.desktop`
+  file is still found;
+- removing any other variable whose value points into the AppImage.
+
+The log says which variables were changed (DEBUG) and warns if `xdg-open`
+exits with an error. If `xdg-open` can't be started at all, it falls back to
+the opener plugin. Asset Extractor never had this problem: it's egui, so its
+AppImage has no GTK hook.
+
+Outside an AppImage (Windows, `cargo tauri dev`) links go to the opener
+plugin. It logs "Handed … to the system's browser launcher", which only
+means the launcher started without an immediate error.
 
 ## Linux display and GPU rendering
 

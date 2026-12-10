@@ -36,14 +36,16 @@ fn toggle(app: &AppHandle) {
     let Some(w) = app.get_webview_window("main") else { return };
     if w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false) {
         let _ = w.hide();
+        crate::debug!("Tray click: window hidden");
     } else {
         show(app);
+        crate::debug!("Tray click: window shown");
     }
 }
 
 /* ------------------------------------------------------------ tray menu */
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 enum Action {
     Show,
     CheckUpdates,
@@ -64,6 +66,9 @@ const MENU: [Option<(&str, Action)>; 7] = [
 ];
 
 fn run_action(app: &AppHandle, action: Action) {
+    if let Some((label, _)) = MENU.iter().flatten().find(|(_, a)| *a == action) {
+        crate::info!("Tray menu: {label}");
+    }
     match action {
         Action::Show => show(app),
         Action::CheckUpdates => {
@@ -71,17 +76,116 @@ fn run_action(app: &AppHandle, action: Action) {
             // app.js opens About and runs the same check as its button.
             let _ = app.emit("tray-check-updates", ());
         }
-        Action::Website => open_url(app, WEBSITE),
-        Action::GitHub => open_url(app, &format!("https://github.com/{}", crate::REPO)),
+        Action::Website => {
+            let _ = open_url(app, WEBSITE);
+        }
+        Action::GitHub => {
+            let _ = open_url(app, &format!("https://github.com/{}", crate::REPO));
+        }
         Action::Quit => app.exit(0),
     }
 }
 
-fn open_url(app: &AppHandle, url: &str) {
-    use tauri_plugin_opener::OpenerExt;
-    if let Err(e) = app.opener().open_url(url, None::<&str>) {
-        crate::warn!("Couldn't open {url}: {e}");
+/// Opens a web link in the default browser. Used by the tray menu and by
+/// every link in the UI (the `open_link` command). Logs what happened.
+pub fn open_url(app: &AppHandle, url: &str) -> Result<(), String> {
+    if !(url.starts_with("https://") || url.starts_with("http://")) {
+        crate::warn!("Refused to open {url}: only web links are allowed");
+        return Err("Only web links can be opened".into());
     }
+    crate::debug!("Opening {url} in the default browser…");
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("APPDIR").is_some() {
+        match open_url_clean_env(url) {
+            Ok(()) => return Ok(()),
+            Err(e) => crate::warn!("xdg-open with a clean environment failed ({e}); trying the usual way"),
+        }
+    }
+    use tauri_plugin_opener::OpenerExt;
+    match app.opener().open_url(url, None::<&str>) {
+        // Only means the launcher (xdg-open, start…) started without an
+        // immediate error; a failure after that can't be seen from here.
+        Ok(()) => {
+            crate::info!("Handed {url} to the system's browser launcher");
+            Ok(())
+        }
+        Err(e) => {
+            crate::warn!("Couldn't open {url}: {e}");
+            Err(e.to_string())
+        }
+    }
+}
+
+/// Inside the AppImage, the bundled GTK's startup hook points GTK_PATH,
+/// GIO_MODULE_DIR, XDG_DATA_DIRS and others at the AppImage's own (Debian)
+/// files, and main.rs sets GDK_BACKEND and WEBKIT_*. A browser started with
+/// those inherits them and quietly fails to start (tested with a Flatpak
+/// browser on KDE: xdg-open exits 0, nothing opens). So run xdg-open with the
+/// environment the user's session had. See "Opening links" in Docs.md.
+#[cfg(target_os = "linux")]
+fn open_url_clean_env(url: &str) -> Result<(), String> {
+    use std::process::{Command, Stdio};
+    let mut cmd = Command::new("xdg-open");
+    cmd.arg(url).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    let removed = clean_appimage_env(&mut cmd);
+    crate::debug!("Starting xdg-open without the AppImage's variables: {}", removed.join(", "));
+    let mut child = cmd.spawn().map_err(|e| e.to_string())?;
+    crate::info!("Opening {url} with xdg-open");
+    // Reap it, and report a launcher that gave up (it exits once the browser
+    // has the link, or straight away when it couldn't hand it over).
+    let url = url.to_string();
+    std::thread::spawn(move || match child.wait() {
+        Ok(s) if s.success() => crate::debug!("xdg-open finished for {url}"),
+        Ok(s) => crate::warn!("xdg-open couldn't open {url} ({s})"),
+        Err(e) => crate::warn!("Lost track of xdg-open for {url}: {e}"),
+    });
+    Ok(())
+}
+
+/// Takes out of `cmd`'s environment everything that belongs to the AppImage,
+/// not the user's session. Returns the names it changed, for the log.
+#[cfg(target_os = "linux")]
+fn clean_appimage_env(cmd: &mut std::process::Command) -> Vec<String> {
+    // Set by the GTK hook or main.rs with values that aren't the session's.
+    const ALWAYS: [&str; 9] = [
+        "GTK_THEME",
+        "GDK_BACKEND",
+        "WEBKIT_DISABLE_DMABUF_RENDERER",
+        "WEBKIT_FORCE_DMABUF_RENDERER",
+        "APPDIR",
+        "APPIMAGE",
+        "ARGV0",
+        "OWD",
+        "GTK_DATA_PREFIX",
+    ];
+    // Lists of folders: keep the session's own entries.
+    const PATH_LISTS: [&str; 5] = ["XDG_DATA_DIRS", "XDG_CONFIG_DIRS", "PATH", "LD_LIBRARY_PATH", "GI_TYPELIB_PATH"];
+    let Some(appdir) = std::env::var_os("APPDIR").and_then(|d| d.into_string().ok()) else {
+        return Vec::new();
+    };
+    let appdir = appdir.trim_end_matches('/').to_string();
+    let mut changed = Vec::new();
+    for (key, value) in std::env::vars_os() {
+        let (Some(key), Some(value)) = (key.to_str(), value.to_str()) else { continue };
+        if ALWAYS.contains(&key) {
+            cmd.env_remove(key);
+        } else if !value.contains(&appdir) {
+            continue;
+        } else if PATH_LISTS.contains(&key) {
+            let kept: Vec<&str> = value.split(':').filter(|p| !p.is_empty() && !p.starts_with(&appdir)).collect();
+            if kept.is_empty() {
+                cmd.env_remove(key);
+            } else {
+                cmd.env(key, kept.join(":"));
+            }
+        } else {
+            // GTK_PATH, GIO_MODULE_DIR, GSETTINGS_SCHEMA_DIR, GDK_PIXBUF_MODULE_FILE…
+            cmd.env_remove(key);
+        }
+        changed.push(key.to_string());
+    }
+    changed.sort();
+    changed
 }
 
 fn tray_image() -> Result<tauri::image::Image<'static>, String> {
@@ -151,6 +255,7 @@ fn create_tray(app: &AppHandle) -> Result<(), String> {
     // Fails when nothing on the desktop shows tray icons (e.g. GNOME
     // without the AppIndicator extension).
     let handle = LinuxTray { app: app.clone(), icon }.spawn().map_err(|e| e.to_string())?;
+    crate::info!("Tray icon ready (StatusNotifierItem via ksni)");
     // The tray lives as long as the app. Exiting the process removes it.
     std::mem::forget(handle);
     Ok(())
@@ -198,6 +303,7 @@ fn create_tray(app: &AppHandle) -> Result<(), String> {
         // Tauri keeps the icon alive after the returned handle is dropped.
         .build(app)
         .map_err(err)?;
+    crate::info!("Tray icon ready");
     Ok(())
 }
 
@@ -222,7 +328,10 @@ pub fn set_autostart(app: &AppHandle, enabled: bool) -> Result<(), String> {
     if !enabled {
         return match std::fs::remove_file(&file) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("Couldn't remove {}: {e}", file.display())),
-            _ => Ok(()),
+            _ => {
+                crate::info!("Start with the system: removed {}", file.display());
+                Ok(())
+            }
         };
     }
     let path = launch_path()?;
@@ -245,10 +354,13 @@ pub fn set_autostart(app: &AppHandle, enabled: bool) -> Result<(), String> {
         "[Desktop Entry]\nType=Application\nName={NAME}\nExec={exec}\nTerminal=false\nX-GNOME-Autostart-enabled=true\n"
     );
     if std::fs::read_to_string(&file).is_ok_and(|old| old == entry) {
+        crate::debug!("Start with the system: {} is up to date", file.display());
         return Ok(());
     }
     std::fs::create_dir_all(&dir).map_err(|e| format!("Couldn't create {}: {e}", dir.display()))?;
-    std::fs::write(&file, entry).map_err(|e| format!("Couldn't write {}: {e}", file.display()))
+    std::fs::write(&file, entry).map_err(|e| format!("Couldn't write {}: {e}", file.display()))?;
+    crate::info!("Start with the system: wrote {} (runs {path})", file.display());
+    Ok(())
 }
 
 /// Windows: a value under HKCU\...\CurrentVersion\Run, named after the app.
@@ -261,11 +373,16 @@ pub fn set_autostart(_app: &AppHandle, enabled: bool) -> Result<(), String> {
     if !enabled {
         return match run.delete_value(NAME) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("Couldn't remove the startup entry: {e}")),
-            _ => Ok(()),
+            _ => {
+                crate::info!("Start with the system: removed the registry entry");
+                Ok(())
+            }
         };
     }
     let command = format!("\"{}\" {AUTOSTART_ARG}", launch_path()?.display());
-    run.set_value(NAME, &command).map_err(|e| format!("Couldn't add the startup entry: {e}"))
+    run.set_value(NAME, &command).map_err(|e| format!("Couldn't add the startup entry: {e}"))?;
+    crate::info!("Start with the system: registry entry runs {command}");
+    Ok(())
 }
 
 /* ------------------------------------------------------------ startup */
@@ -287,5 +404,8 @@ pub fn setup(app: &AppHandle, settings: &crate::config::Settings) -> bool {
         }
     }
     let at_login = std::env::args().any(|a| a == AUTOSTART_ARG);
+    if at_login {
+        crate::info!("Started at login");
+    }
     settings.start_minimized && at_login && tray_available(app)
 }

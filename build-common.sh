@@ -3,7 +3,7 @@
 say()  { printf '\033[1;35m==>\033[0m %s\n' "$*"; }
 fail() { printf '\033[1;31mError:\033[0m %s\n' "$*" >&2; exit 1; }
 
-VERSION=$(grep -m1 '"version"' src-tauri/tauri.conf.json | sed -E 's/.*"([0-9][^"]*)".*/\1/')
+VERSION=$(grep -m1 '^version' src-tauri/Cargo.toml | sed -E 's/.*"([0-9][^"]*)".*/\1/')
 
 # ---------------------------------------------------------------- Android
 NDK_VERSION=27.2.12479018

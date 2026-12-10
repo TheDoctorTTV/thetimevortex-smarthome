@@ -130,13 +130,40 @@ async fn talk(state: &AppState, id: &str, act: Act) -> DeviceStatus {
     if !dev.protocol.is_empty() && dev.ip.trim().is_empty() {
         return DeviceStatus::failed(id, "No IP address yet. Use ＋ → Scan network on Home.".into());
     }
+    let what = match &act {
+        Act::Read => "read",
+        Act::Power(true) => "turn on",
+        Act::Power(false) => "turn off",
+        Act::Light(_) => "light change",
+    };
+    let started = std::time::Instant::now();
+    let status = talk_protocol(state, &dev, &label, act).await;
+    let ms = started.elapsed().as_millis();
+    let proto = if dev.protocol.is_empty() { "no protocol" } else { dev.protocol.as_str() };
+    if status.online {
+        let power = match status.on {
+            Some(true) => "on",
+            Some(false) => "off",
+            None => "state unknown",
+        };
+        let watts = status.power.map(|w| format!(", {w} W")).unwrap_or_default();
+        debug!("{label} ({proto}, {}): {what} OK in {ms} ms, {power}{watts}", dev.ip.trim());
+    } else {
+        // The reason itself is logged as a warning where it happened.
+        debug!("{label} ({proto}, {}): {what} failed after {ms} ms", dev.ip.trim());
+    }
+    status
+}
+
+async fn talk_protocol(state: &AppState, dev: &Device, label: &str, act: Act) -> DeviceStatus {
+    let id = dev.id.as_str();
     match dev.protocol.as_str() {
         PROTOCOL_TUYA => match act {
-            Act::Read => talk_tuya(state, &dev, &label, None).await,
-            Act::Power(on) => talk_tuya(state, &dev, &label, Some(on)).await,
+            Act::Read => talk_tuya(state, dev, label, None).await,
+            Act::Power(on) => talk_tuya(state, dev, label, Some(on)).await,
             Act::Light(_) => DeviceStatus::failed(id, "Brightness and color aren't supported for Tuya devices yet".into()),
         },
-        PROTOCOL_KASA => talk_kasa(state, &dev, &label, act).await,
+        PROTOCOL_KASA => talk_kasa(state, dev, label, act).await,
         "" => DeviceStatus::failed(id, "Choose this device's protocol: ✎ on Home, then tap the device.".into()),
         other => DeviceStatus::failed(id, format!("This version can't control \"{other}\" devices yet.")),
     }
@@ -279,7 +306,26 @@ fn save_settings(app: tauri::AppHandle, state: State<'_, AppState>, settings: Se
     }
     #[cfg(not(any(target_os = "windows", target_os = "linux")))]
     let _ = app;
+    log_setting_changes(&state.config().settings, &settings);
     state.update(|c| c.settings = settings)
+}
+
+/// One line per setting that changed, e.g. `Setting close_to_tray: false → true`.
+fn log_setting_changes(old: &Settings, new: &Settings) {
+    let (Ok(Value::Object(old)), Ok(Value::Object(new))) = (serde_json::to_value(old), serde_json::to_value(new)) else {
+        return;
+    };
+    for (key, value) in &new {
+        if old.get(key) == Some(value) {
+            continue;
+        }
+        // Remembered for the cloud import form; not worth showing in a log someone may share.
+        if key == "cloud_access_id" {
+            info!("Setting {key} changed");
+        } else {
+            info!("Setting {key}: {} → {value}", old.get(key).unwrap_or(&Value::Null));
+        }
+    }
 }
 
 #[tauri::command]
@@ -387,12 +433,14 @@ fn remove_group(state: State<'_, AppState>, id: String) -> Result<Config, String
 /// is sent at once, after the drop.
 #[tauri::command]
 fn reorder_devices(state: State<'_, AppState>, ids: Vec<String>) -> Result<Config, String> {
+    info!("Reordered the devices");
     state.update(|c| config::reorder_by(&mut c.devices, &ids, |d| &d.id))
 }
 
 /// Same for the group tiles, which have their own order before the devices.
 #[tauri::command]
 fn reorder_groups(state: State<'_, AppState>, ids: Vec<String>) -> Result<Config, String> {
+    info!("Reordered the groups");
     state.update(|c| config::reorder_by(&mut c.groups, &ids, |g| &g.id))
 }
 
@@ -710,6 +758,110 @@ fn clear_logs() {
     logger::clear();
 }
 
+/// Every link in the UI. On Windows and Linux it goes through desktop.rs,
+/// which opens links with a clean environment inside the AppImage.
+#[tauri::command]
+fn open_link(app: tauri::AppHandle, url: String) -> Result<(), String> {
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    return desktop::open_url(&app, &url);
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+    {
+        use tauri_plugin_opener::OpenerExt;
+        if !(url.starts_with("https://") || url.starts_with("http://")) {
+            return Err("Only web links can be opened".into());
+        }
+        info!("Opening {url}");
+        app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())
+    }
+}
+
+/// Lets the UI write to the log too (button presses, errors it shows, JS errors).
+#[tauri::command]
+fn log_ui(level: String, message: String) {
+    let level = match level.as_str() {
+        "ERROR" => "ERROR",
+        "WARN" => "WARN",
+        "DEBUG" => "DEBUG",
+        _ => "INFO",
+    };
+    logger::push(level, format!("UI: {message}"));
+}
+
+/// Console → Save: writes the log to a text file where people look for
+/// downloads, and returns its path. Desktop: the Downloads folder, shown in
+/// the file manager. Android: the shared Download folder.
+#[tauri::command]
+fn save_log(app: tauri::AppHandle) -> Result<String, String> {
+    let dir = log_folder(&app)?;
+    std::fs::create_dir_all(&dir).map_err(|e| format!("Couldn't create {}: {e}", dir.display()))?;
+    let now = chrono::Local::now();
+    let path = dir.join(format!("SmartHome-log-{}.txt", now.format("%Y-%m-%d_%H-%M-%S")));
+    let header = format!(
+        "TheTimeVortex SmartHome v{} on {} ({})\nSaved {}\n\n",
+        env!("CARGO_PKG_VERSION"),
+        std::env::consts::OS,
+        std::env::consts::ARCH,
+        now.format("%Y-%m-%d %H:%M:%S %:z"),
+    );
+    std::fs::write(&path, header + &logger::text()).map_err(|e| format!("Couldn't write {}: {e}", path.display()))?;
+    info!("Saved the log to {}", path.display());
+    #[cfg(desktop)]
+    {
+        use tauri_plugin_opener::OpenerExt;
+        if let Err(e) = app.opener().reveal_item_in_dir(&path) {
+            warn!("Couldn't show the saved log in the file manager: {e}");
+        }
+    }
+    Ok(path.display().to_string())
+}
+
+#[cfg(desktop)]
+fn log_folder(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    app.path()
+        .download_dir()
+        .or_else(|_| app.path().home_dir())
+        .map_err(|e| format!("Couldn't find your Downloads folder: {e}"))
+}
+
+/// Tauri's download_dir on Android is the app's private folder, which people
+/// can't easily reach. The shared one is writable without a permission on
+/// Android 11 and later.
+#[cfg(mobile)]
+fn log_folder(_app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    Ok(PathBuf::from("/storage/emulated/0/Download"))
+}
+
+/// Startup facts that explain most "works for me" differences.
+fn log_environment(config_dir: &std::path::Path) {
+    info!("Platform: {} {}", std::env::consts::OS, std::env::consts::ARCH);
+    info!("Config folder: {}", config_dir.display());
+    if let Ok(exe) = std::env::current_exe() {
+        debug!("Executable: {}", exe.display());
+    }
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if !args.is_empty() {
+        info!("Started with: {}", args.join(" "));
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let var = |k: &str| std::env::var(k).unwrap_or_else(|_| "(not set)".into());
+        if let Ok(appimage) = std::env::var("APPIMAGE") {
+            info!("AppImage: {appimage}");
+        }
+        info!(
+            "Desktop: {}, session {}, GDK_BACKEND={}",
+            var("XDG_CURRENT_DESKTOP"),
+            var("XDG_SESSION_TYPE"),
+            var("GDK_BACKEND")
+        );
+        debug!(
+            "WEBKIT_DISABLE_DMABUF_RENDERER={}, WEBKIT_FORCE_DMABUF_RENDERER={}",
+            var("WEBKIT_DISABLE_DMABUF_RENDERER"),
+            var("WEBKIT_FORCE_DMABUF_RENDERER")
+        );
+    }
+}
+
 /// Lists one update channel (releases or pre-releases) from GitHub.
 #[tauri::command]
 async fn check_updates(app: tauri::AppHandle, prerelease: bool) -> Result<updates::UpdateInfo, String> {
@@ -929,7 +1081,10 @@ pub fn run() {
     // leaves the window alone.
     #[cfg(any(target_os = "windows", target_os = "linux"))]
     let builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
-        if !args.iter().any(|a| a == desktop::AUTOSTART_ARG) {
+        if args.iter().any(|a| a == desktop::AUTOSTART_ARG) {
+            info!("Login started another copy; it closed and this one stays as it is");
+        } else {
+            info!("The app was opened again; showing this window instead of a second copy");
             desktop::show(app);
         }
     }));
@@ -949,7 +1104,8 @@ pub fn run() {
             if migrated {
                 info!("Copied your settings and devices from the old Switchboard folder");
             }
-            info!("Loaded {} device(s)", cfg.devices.len());
+            info!("Loaded {} device(s) and {} group(s)", cfg.devices.len(), cfg.groups.len());
+            log_environment(&dir);
             updates::cleanup_after_update(app.handle());
             // The window starts hidden (tauri.conf.json) so "Start minimized"
             // never flashes it. Everything else shows it here.
@@ -981,12 +1137,18 @@ pub fn run() {
                 if to_tray && desktop::tray_available(app) {
                     api.prevent_close();
                     let _ = window.hide();
+                    debug!("Close button: window hidden to the tray");
+                } else {
+                    info!("Close button: quitting");
                 }
             }
             #[cfg(not(any(target_os = "windows", target_os = "linux")))]
             let _ = (window, event);
         })
         .invoke_handler(tauri::generate_handler![
+            log_ui,
+            save_log,
+            open_link,
             get_config,
             save_settings,
             save_device,

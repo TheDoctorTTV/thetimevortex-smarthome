@@ -1,7 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "TheTimeVortex SmartHome",
-  "version": "0.3.0-alpha1",
   "identifier": "com.thetimevortex.smarthome",
   "build": {
     "frontendDist": "../ui"
@@ -26,7 +25,9 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["appimage"],
+    "targets": [
+      "appimage"
+    ],
     "category": "Utility",
     "shortDescription": "Control your smart home devices locally",
     "longDescription": "TheTimeVortex SmartHome controls your smart home devices directly over your local network. It never needs to talk to cloud or third-party servers to control them.",

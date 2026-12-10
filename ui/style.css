@@ -493,6 +493,7 @@ html.scanning .app, html.scanning .modal, html.scanning body::before { visibilit
 .console .INFO { color: #7ee0a6; }
 .console .WARN { color: var(--warn); }
 .console .ERROR { color: var(--bad); }
+.console .DEBUG { color: var(--faint); }
 
 /* ------------------------------------------------------------ about */
 .about { text-align: center; padding-top: 0; display: flex; flex-direction: column; align-items: center; }
