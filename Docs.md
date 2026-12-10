@@ -615,6 +615,40 @@ Sourced by all the scripts above:
   `/usr/lib/jvm/java-21-openjdk*`, which matches both the Arch/Fedora folder
   name and Debian's `java-21-openjdk-amd64`.
 
+## Linux display and GPU rendering
+
+`linux_display_setup()` in `src-tauri/src/main.rs` sets these environment
+variables at the very start of `main()`. It has to run there: GTK reads
+`GDK_BACKEND` when it starts (inside `run()`), and WebKit's helper processes
+inherit the rest.
+
+| Variable                         | Set to                                   | Why |
+|----------------------------------|------------------------------------------|-----|
+| `GDK_BACKEND`                    | `wayland` on a Wayland session, else `x11` | The AppImage's GTK hook forces `x11`, so the app would always run under XWayland |
+| `WEBKIT_DISABLE_DMABUF_RENDERER` | `0`, unless already set                  | With WebKitGTK 2.46+, `1` turns GPU rendering off entirely |
+| `WEBKIT_FORCE_DMABUF_RENDERER`   | `1`, unless already set                  | Opts out of Debian's `disable-nvidia-dmabuf` patch in the bundled WebKitGTK, which copies every frame through the CPU on NVIDIA |
+
+A Wayland session is detected by `WAYLAND_DISPLAY`, or by
+`XDG_SESSION_TYPE=wayland` with no `DISPLAY`. An inherited `GDK_BACKEND` is
+ignored on purpose, because the GTK hook has already overwritten it.
+
+Overrides, from a terminal:
+
+- CPU rendering: `WEBKIT_DISABLE_DMABUF_RENDERER=1 ./TheTimeVortex-SmartHome-….AppImage`
+- Shared-memory hand-off (older NVIDIA drivers that show a blank or frozen
+  window): `WEBKIT_DMABUF_RENDERER_FORCE_SHM=1 ./TheTimeVortex-SmartHome-….AppImage`
+
+Checking it, while the app runs:
+
+- `/proc/<WebKitWebProcess pid>/maps` lists `libEGL_nvidia` (or Mesa's
+  `libgallium`) when the page is drawn on the GPU.
+- In the app's own process, a `memfd:WebKitSharedMemory` mapping of 4 MiB or
+  more means frames are copied through the CPU; smaller ones are normal IPC.
+
+The same fix is used in the LeviLauncher Linux fork, where it lives in the
+AppImage's `AppRun`. Tauri generates its own `AppRun`, so here it is in
+`main()` instead.
+
 ## Android: local network permission
 
 Android 17 (API 37) blocks apps that target it from connecting to devices on
