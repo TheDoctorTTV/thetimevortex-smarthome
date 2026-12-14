@@ -5,6 +5,9 @@ description = "Local network control for smart home devices, with no cloud serve
 authors = ["TheDoctorTTV"]
 edition = "2021"
 
+[package.metadata]
+prerelease = true
+
 [lib]
 # staticlib/cdylib are needed for the Android build.
 name = "thetimevortex_smarthome_lib"

@@ -122,13 +122,10 @@
                   <option value="300">Every 5 minutes</option>
                 </select></div>
               </div>
-              <div class="field"><label>Config folder</label><input class="input" id="set-dir" readonly></div>
             </div>
             <div class="checks">
               <label class="check"><input type="checkbox" id="set-launch"><span></span>Refresh on launch</label>
               <label class="check"><input type="checkbox" id="set-confirm"><span></span>Confirm before "All off"</label>
-              <label class="check"><input type="checkbox" id="set-details"><span></span>Show IP and protocol on cards</label>
-              <label class="check"><input type="checkbox" id="set-updates"><span></span>Check for updates on launch</label>
             </div>
             <!-- Windows and Linux only (renderSettings). See "System tray" in Docs.md. -->
             <div class="checks" id="desktop-checks" hidden>
@@ -144,8 +141,9 @@
           <summary><span>Network scan</span><span class="sum-val" id="scan-summary"></span></summary>
           <div class="card-body">
             <div class="form-grid narrow">
-              <div class="field"><label>Scan every</label>
+              <div class="field"><label>Scan automatically</label>
                 <div class="select-wrap"><select class="input" id="set-scan-interval">
+                  <option value="0">Off</option>
                   <option value="5">5 minutes</option><option value="15">15 minutes</option>
                   <option value="30">30 minutes</option><option value="60">1 hour</option>
                   <option value="360">6 hours</option><option value="720">12 hours</option>
@@ -154,7 +152,6 @@
               </div>
             </div>
             <div class="checks">
-              <label class="check"><input type="checkbox" id="set-autoscan"><span></span>Scan the network automatically</label>
               <label class="check"><input type="checkbox" id="set-scanfail"><span></span>Scan when a device can't be reached</label>
             </div>
           </div>
@@ -226,6 +223,7 @@
         <details class="card" data-dcard="console" open>
           <summary><span>Console</span><span class="sum-val" id="dbg-log-count"></span></summary>
           <div class="card-body">
+            <label class="check" title="Adds VERBOSE lines: this device's system info, every device reply in full, and scan results. Names, IDs, IPs and paths stay masked."><input type="checkbox" id="set-verbose"><span></span>Verbose logging</label>
             <div class="console" id="console"></div>
             <div class="actions">
               <button class="btn outline" id="btn-clear-log">Clear</button>

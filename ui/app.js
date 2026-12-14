@@ -144,74 +144,88 @@ const PARENT_TAB = { settings: "about" };
 function showPage(name, from) {
   endPageExpand();
   const prev = $(".page.active");
-  // Measure the button now: once its page is hidden it has no box. Shifted
-  // by the scroll, because the page is scrolled to the top below.
-  const fr = from?.getBoundingClientRect();
-  const fromBox = fr && { left: fr.left, top: fr.top + scrollY, width: fr.width, height: fr.height };
+  const page = $(`#page-${name}`);
+  const expand = from && prev && prev !== page && !reduceMotion();
+  // Measure the button before the pages switch: once its page is hidden it
+  // has no box (0×0 at the window's top-left corner).
+  const btn = expand && { r: from.getBoundingClientRect(), bg: getComputedStyle(from).backgroundColor };
   const tab = PARENT_TAB[name] || name;
   $$(".tabs .nav-item").forEach((b) => b.classList.toggle("active", b.dataset.page === tab));
   moveNavIndicator();
   if (name !== "home") setEditMode(false);
-  if (!prev || prev.id !== `page-${name}`) log("DEBUG", `Page: ${name}`);
-  $$(".page").forEach((p) => p.classList.toggle("active", p.id === `page-${name}`));
+  if (prev !== page) log("DEBUG", `Page: ${name}`);
+  $$(".page").forEach((p) => {
+    p.classList.toggle("active", p === page);
+    // Hidden now, so dropping .no-fade can't replay its fade-in.
+    if (p !== page) p.classList.remove("no-fade");
+  });
   clearInterval(consoleTimer);
   if (name === "debug") {
     renderConsole(true);
     renderDebug();
     consoleTimer = setInterval(() => { renderConsole(false); renderDebug(); }, 1500);
   }
-  window.scrollTo({ top: 0 });
-  const page = $(`#page-${name}`);
-  if (fromBox && prev && prev !== page && !reduceMotion()) expandPage(page, prev, fromBox);
+  if (expand) expandPage(page, prev, btn); // scrolls to the top when it swaps
+  else window.scrollTo({ top: 0 });
 }
 
-/* The new page grows out of the button as a circle (clip-path), over the
-   old page, which sinks back a little and dims.
+/* The button's own color grows out of it as a circle until it fills the
+   window; then the pages swap underneath it and it fades away.
 
-   The old page has to stay visible underneath, so for the length of the
-   animation the new page is taken out of the flow: fixed, exactly over
-   <main> (same box and padding, so its content sits where it will be
-   afterwards) with the theme background, and the old one is kept
-   displayed with .leaving. At the end both go back to normal, and since
-   the new page was already drawn in its final place, nothing jumps.
-   clip-path only hides parts of the page, it never stretches it, so text
-   stays sharp the whole way. z-index 5 keeps it under the mobile tab bar. */
-let pageExpand = null; // { anims, cleanup } while an expand is running
+     grow (old page still shown) ──▶ swap pages ──▶ fade the circle out
 
-// b: the button's box (viewport px, page scrolled to the top).
-function expandPage(page, prev, b) {
-  const main = $("main");
-  const mr = main.getBoundingClientRect();
-  const w = mr.width, h = Math.min(mr.height, innerHeight - mr.top);
-  // Circle center = the button's center, in the page's own coordinates.
-  const cx = b.left + b.width / 2 - mr.left, cy = b.top + b.height / 2 - mr.top;
-  const R = Math.hypot(Math.max(cx, w - cx), Math.max(cy, h - cy)); // reaches the far corner
+   The circle is one plain div (.page-expand) animated with transform and
+   opacity only. The compositor does those, so the page itself is never
+   redrawn while it runs. (The old version animated clip-path on the whole
+   page, which redraws every frame: choppy on a big desktop window.)
+   The new page skips its usual fade-in (.no-fade): it's covered when it
+   appears, and replaying that fade after the circle had gone was the blink
+   at the end. z-index 5 keeps the circle under the mobile tab bar. */
+let pageExpand = null; // { cleanup } while an expand is running
 
-  prev.classList.add("leaving");
-  page.classList.add("expanding");
-  Object.assign(page.style, {
-    left: `${mr.left}px`, top: `${mr.top}px`, width: `${w}px`, height: `${h}px`,
-    padding: getComputedStyle(main).padding,
+// btn: { r: the button's box (viewport px), bg: its background color }.
+function expandPage(page, prev, btn) {
+  const { r } = btn;
+  const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+  // Radius that reaches the window's farthest corner.
+  const R = Math.hypot(Math.max(cx, innerWidth - cx), Math.max(cy, innerHeight - cy));
+
+  prev.classList.add("leaving"); // old page stays shown while the circle grows
+  page.classList.add("waiting", "no-fade");
+
+  const dot = document.createElement("div");
+  dot.className = "page-expand";
+  Object.assign(dot.style, {
+    left: `${cx - R}px`, top: `${cy - R}px`, width: `${2 * R}px`, height: `${2 * R}px`,
+    background: btn.bg,
   });
-  const ease = "cubic-bezier(.65,0,.25,1)";
-  const anims = [
-    page.animate([
-      { clipPath: `circle(${b.width / 2}px at ${cx}px ${cy}px)` },
-      { clipPath: `circle(${R}px at ${cx}px ${cy}px)` },
-    ], { duration: 560, easing: ease }),
-    prev.animate([
-      { opacity: 1, transform: "none" },
-      { opacity: 0.35, transform: "scale(.97)" },
-    ], { duration: 560, easing: ease, fill: "forwards" }),
-  ];
-  const cleanup = () => {
-    anims.forEach((a) => a.cancel());
+  document.body.append(dot);
+
+  let swapped = false;
+  const swap = () => {
+    if (swapped) return;
+    swapped = true;
     prev.classList.remove("leaving");
-    page.classList.remove("expanding");
-    page.removeAttribute("style");
+    page.classList.remove("waiting");
+    window.scrollTo({ top: 0 });
+  };
+  let fade = null;
+  const grow = dot.animate(
+    [{ transform: `scale(${r.width / (2 * R)})` }, { transform: "scale(1)" }],
+    { duration: 380, easing: "cubic-bezier(.4,0,.2,1)", fill: "forwards" },
+  );
+  const cleanup = () => {
+    grow.cancel();
+    fade?.cancel();
+    swap();
+    dot.remove();
     pageExpand = null;
   };
-  anims[0].onfinish = cleanup;
+  grow.onfinish = () => {
+    swap();
+    fade = dot.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 320, easing: "ease-out", fill: "forwards" });
+    fade.onfinish = cleanup;
+  };
   pageExpand = { cleanup };
 }
 
@@ -736,7 +750,6 @@ function renderHome() {
   $("#home-actions").hidden = devs.length === 0 || editMode;
   $("#edit-hint").hidden = !editMode;
   $("#plug-grid").classList.toggle("editing", editMode);
-  const details = cfg.settings.show_details;
 
   // Not while a tile is being dragged: that would throw away the tile under
   // the finger. The drop renders everything again.
@@ -756,7 +769,7 @@ function renderHome() {
     // Tuya shows its protocol version, Kasa the model the device reports.
     const tuyaVer = st?.version || (d.version !== "auto" ? d.version : "");
     const extra = d.protocol === "tuya" ? (tuyaVer ? `v${tuyaVer}` : "") : st?.model || "";
-    const meta = details ? [d.ip || "no IP", d.protocol ? `${protoName(d.protocol)}${extra ? " " + extra : ""}` : null].filter(Boolean).join(" · ") : "";
+    const meta = [d.ip || "no IP", d.protocol ? `${protoName(d.protocol)}${extra ? " " + extra : ""}` : null].filter(Boolean).join(" · ");
     const icon = ["bulb", "strip"].includes(st?.kind) ? BULB_SVG : OUTLET_SVG;
     // Edit mode: the drag handle instead of the power button, and what's still missing.
     const missing = !d.protocol ? ["a protocol"] : [d.protocol === "tuya" && !d.key && "local key", !d.ip && "IP address"].filter(Boolean);
@@ -871,7 +884,7 @@ function scheduleScan() {
   clearInterval(scanTimer);
   scanTimer = null;
   const mins = Number(cfg.settings.auto_scan_interval) || 0;
-  if (cfg.settings.auto_scan && mins > 0) scanTimer = setInterval(autoScan, mins * 60 * 1000);
+  if (mins > 0) scanTimer = setInterval(autoScan, mins * 60 * 1000);
 }
 
 async function setPower(id, on) {
@@ -1778,11 +1791,8 @@ function renderSettings() {
   $("#set-refresh").value = String(s.refresh_interval ?? 30);
   $("#set-launch").checked = !!s.refresh_on_launch;
   $("#set-confirm").checked = !!s.confirm_all_off;
-  $("#set-details").checked = !!s.show_details;
-  $("#set-updates").checked = !!s.check_updates_on_launch;
-  $("#set-autoscan").checked = !!s.auto_scan;
-  $("#set-scan-interval").value = String(s.auto_scan_interval ?? 60);
-  $("#set-scan-interval").disabled = !s.auto_scan;
+  $("#set-scan-interval").value = String(s.auto_scan_interval ?? 0);
+  $("#set-verbose").checked = !!s.verbose_logging; // Debug → Console
   $("#set-scanfail").checked = !!s.scan_on_failure;
   // Tray options: Windows and Linux only. Start minimized only applies to a
   // launch at login, and both it and close-to-tray need a tray icon.
@@ -1797,8 +1807,7 @@ function renderSettings() {
   // Shown on the collapsed card headers.
   $("#theme-name").textContent = (THEMES.find(([id]) => id === s.theme) || THEMES[0])[1];
   const every = $("#set-scan-interval").selectedOptions[0]?.textContent || "";
-  $("#scan-summary").textContent = s.auto_scan ? `Every ${every}` : "Off";
-  $("#set-dir").value = info.config_dir || "";
+  $("#scan-summary").textContent = Number(s.auto_scan_interval) > 0 ? `Every ${every}` : "Off";
   const f = $("#cloud-form");
   if (s.cloud_region) f.region.value = s.cloud_region;
   if (s.cloud_access_id && !f.access_id.value) f.access_id.value = s.cloud_access_id;
@@ -1842,10 +1851,10 @@ async function renderConsole(force) {
   if (atBottom || force) box.scrollTop = box.scrollHeight;
 }
 
-const logText = (lines) => lines.map((l) => `${l.time} ${l.level.padEnd(5)} ${l.message}`).join("\n");
+const logText = (lines) => lines.map((l) => `${l.time} ${l.level.padEnd(7)} ${l.message}`).join("\n");
 
 async function copyLog() {
-  await copyText(logText(await invoke("get_logs")), "Log copied");
+  await copyText(logText(await invoke("get_logs", { shared: true })), "Log copied");
 }
 
 // Writes the log to a text file in Downloads (the backend picks the folder).
@@ -1892,8 +1901,23 @@ function unlockTap() {
 function hideDebugTab() {
   localStorage.removeItem("debug-unlocked");
   applyDebugTab();
+  // Debug features go away with the tab.
+  if (cfg.settings.verbose_logging) saveSettings({ verbose_logging: false });
   showPage("about");
   toast("Debug tab hidden. Tap the icon 7 times to bring it back.");
+}
+
+/* Verbose logging, the UI's part: only what the webview itself knows.
+   Hardware and OS come from the system in Rust (system.rs), never from here:
+   web engines hide or fake them against fingerprinting (WebKitGTK calls
+   every GPU "Apple GPU", and its user agent always says X11). The backend
+   drops VERBOSE lines while verbose is off, and masks names in every line. */
+function logClientInfo() {
+  if (!cfg.settings.verbose_logging) return;
+  const v = (m) => log("VERBOSE", m);
+  v(`Window ${innerWidth}×${innerHeight} at ${devicePixelRatio}x scale`);
+  v(`Language ${navigator.language}, time zone ${Intl.DateTimeFormat().resolvedOptions().timeZone}`);
+  v(`Reduced motion: ${reduceMotion() ? "on" : "off"}`);
 }
 
 // The config as it would be saved, with local keys masked unless asked for.
@@ -1930,17 +1954,22 @@ function renderDebug() {
 }
 
 // Everything above in one text block, for pasting into a bug report. Keys are always masked.
+// Meant to be sent privately: local IPs are kept, but names, IDs and the
+// home folder are masked by the backend (mask_text, as in the log), and local
+// keys and the cloud Access ID are left out.
 async function copyDebugReport() {
-  const lines = await invoke("get_logs");
+  const lines = await invoke("get_logs", { shared: true });
   const app = Object.entries(debugApp()).map(([k, v]) => `${k}: ${v}`).join("\n");
   const st = cfg.devices.map((d) => ({ name: label(d), ...(status[d.id] || { id: d.id }) }));
+  const conf = configForDebug(false);
+  if (conf.settings?.cloud_access_id) conf.settings.cloud_access_id = "(hidden)";
   const report = [
     "## TheTimeVortex SmartHome debug report", app,
     "## Device status", JSON.stringify(st, null, 2),
-    "## Config (local keys hidden)", JSON.stringify(configForDebug(false), null, 2),
+    "## Config (local keys hidden)", JSON.stringify(conf, null, 2),
     "## Log", logText(lines),
   ].join("\n\n");
-  await copyText(report, "Debug report copied");
+  await copyText(await invoke("mask_text", { text: report }), "Debug report copied");
 }
 
 /* ================================================================ about */
@@ -2453,9 +2482,6 @@ function wire() {
   $("#set-refresh").onchange = (e) => saveSettings({ refresh_interval: Number(e.target.value) });
   $("#set-launch").onchange = (e) => saveSettings({ refresh_on_launch: e.target.checked });
   $("#set-confirm").onchange = (e) => saveSettings({ confirm_all_off: e.target.checked });
-  $("#set-details").onchange = (e) => saveSettings({ show_details: e.target.checked });
-  $("#set-updates").onchange = (e) => saveSettings({ check_updates_on_launch: e.target.checked });
-  $("#set-autoscan").onchange = (e) => saveSettings({ auto_scan: e.target.checked });
   $("#set-scan-interval").onchange = (e) => saveSettings({ auto_scan_interval: Number(e.target.value) });
   $("#set-scanfail").onchange = (e) => saveSettings({ scan_on_failure: e.target.checked });
   $("#set-autostart").onchange = (e) => saveSettings({ start_with_system: e.target.checked });
@@ -2468,6 +2494,11 @@ function wire() {
   $("#btn-copy-log").onclick = copyLog;
   $("#btn-save-log").onclick = (e) => withSpinner(e.currentTarget, saveLog);
   $("#dbg-keys").onchange = renderDebug;
+  $("#set-verbose").onchange = async (e) => {
+    await saveSettings({ verbose_logging: e.target.checked });
+    logClientInfo(); // only logs if it's now on
+    renderConsole(true);
+  };
   $("#btn-dbg-refresh").onclick = (e) => withSpinner(e.currentTarget, refreshAll);
   $("#btn-dbg-scan").onclick = (e) => {
     if (scanning) { toast("A network scan is already running"); return; }
@@ -2508,7 +2539,7 @@ function wire() {
     if (!document.hidden && secs && lastRefresh && Date.now() - lastRefresh > secs * 1000) refreshAll();
     // Timers don't run while the app is in the background (Android), so catch up on a missed scan.
     const mins = Number(cfg.settings.auto_scan_interval) || 0;
-    if (!document.hidden && cfg.settings.auto_scan && mins && Date.now() - Math.max(lastScan, launchedAt) > mins * 60 * 1000) autoScan();
+    if (!document.hidden && mins && Date.now() - Math.max(lastScan, launchedAt) > mins * 60 * 1000) autoScan();
   });
 }
 
@@ -2526,7 +2557,10 @@ async function init() {
   scheduleScan();
   renderUpdates();
   if (cfg.settings.refresh_on_launch) refreshAll();
-  if (cfg.settings.check_updates_on_launch) checkUpdates(true);
+  checkUpdates(true); // always on launch (quiet unless there is one)
+  // Verbose belongs to the Debug tab: off if the tab isn't unlocked here.
+  if (cfg.settings.verbose_logging && !debugUnlocked()) saveSettings({ verbose_logging: false });
+  else logClientInfo();
 }
 
 init();
@@ -2548,7 +2582,7 @@ function demoInvoke(cmd, args = {}) {
       groups: [
         { id: "g1a2b3c4d", name: "Bedroom", members: ["8012A1B2C3D4E5F60718293A4B5C6D7E8F901A2B", "8012B3C4D5E6F708192A3B4C5D6E7F8091A2B3C4"] },
       ],
-      settings: { theme: "amethyst", refresh_interval: 30, refresh_on_launch: true, confirm_all_off: true, show_details: true, check_updates_on_launch: false, start_with_system: false, start_minimized: false, close_to_tray: false, update_prerelease: false, auto_scan: false, auto_scan_interval: 60, scan_on_failure: true, cloud_region: "us", cloud_access_id: "" },
+      settings: { theme: "amethyst", refresh_interval: 30, refresh_on_launch: true, confirm_all_off: true, start_with_system: false, start_minimized: false, close_to_tray: false, update_prerelease: false, auto_scan_interval: 0, scan_on_failure: true, cloud_region: "us", cloud_access_id: "", verbose_logging: false },
     },
     on: { eb1a2b3c4d5e6f7a8b9c0d: true, eb9f8e7d6c5b4a3f2e1d0c: false },
     logs: [
@@ -2600,6 +2634,7 @@ function demoInvoke(cmd, args = {}) {
     }
     case "get_logs": return Promise.resolve(clone(D.logs));
     case "clear_logs": D.logs = []; return Promise.resolve();
+    case "mask_text": return Promise.resolve(args.text); // the real masking is in logger.rs
     case "log_ui":
       D.logs.push({ time: new Date().toTimeString().slice(0, 8), level: args.level, message: `UI: ${args.message}` });
       return Promise.resolve();

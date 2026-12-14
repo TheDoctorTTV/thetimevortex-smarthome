@@ -78,8 +78,6 @@ pub struct Settings {
     pub refresh_interval: u32,
     pub refresh_on_launch: bool,
     pub confirm_all_off: bool,
-    pub show_details: bool,
-    pub check_updates_on_launch: bool,
     /// Windows and Linux only: launch when the user logs in.
     pub start_with_system: bool,
     /// Windows and Linux only: a launch at login stays hidden in the tray.
@@ -88,15 +86,22 @@ pub struct Settings {
     pub close_to_tray: bool,
     /// Update channel: false = releases only, true = pre-releases only.
     pub update_prerelease: bool,
-    /// Scan the network on a timer, so devices whose IP changed are found again.
-    pub auto_scan: bool,
-    /// Minutes between automatic scans (used when `auto_scan` is on).
+    /// Minutes between automatic network scans, so devices whose IP changed
+    /// are found again; 0 = off.
     pub auto_scan_interval: u32,
+    /// Only read, never written: configs before 0.3.1-alpha2 had a separate
+    /// on/off switch for automatic scans. `Config::load` folds `false` into
+    /// `auto_scan_interval = 0`.
+    #[serde(skip_serializing)]
+    pub auto_scan: Option<bool>,
     /// Scan once when a saved device can't be reached, then retry it.
     pub scan_on_failure: bool,
     /// Remembered for the Tuya cloud import form (the secret is never saved).
     pub cloud_region: String,
     pub cloud_access_id: String,
+    /// Debug → Verbose logging: extra VERBOSE lines (logger.rs). Turned off
+    /// when the Debug tab is hidden.
+    pub verbose_logging: bool,
 }
 
 impl Default for Settings {
@@ -106,17 +111,16 @@ impl Default for Settings {
             refresh_interval: 30,
             refresh_on_launch: true,
             confirm_all_off: true,
-            show_details: true,
-            check_updates_on_launch: true,
             start_with_system: false,
             start_minimized: false,
             close_to_tray: false,
             update_prerelease: false,
-            auto_scan: false,
-            auto_scan_interval: 60,
+            auto_scan_interval: 0,
+            auto_scan: None,
             scan_on_failure: true,
             cloud_region: "us".into(),
             cloud_access_id: String::new(),
+            verbose_logging: false,
         }
     }
 }
@@ -167,6 +171,11 @@ impl Config {
         match std::fs::read_to_string(&path) {
             Ok(text) => match serde_json::from_str::<Config>(&text) {
                 Ok(mut cfg) => {
+                    // Before 0.3.1-alpha2 automatic scans had their own switch;
+                    // now an interval of 0 means off. Saved without it from now on.
+                    if cfg.settings.auto_scan.take() == Some(false) {
+                        cfg.settings.auto_scan_interval = 0;
+                    }
                     // Older configs have no protocol field: fill it in where it's provable.
                     let filled = cfg.devices.iter_mut().map(Device::infer_protocol).filter(|&changed| changed).count();
                     if filled > 0 {

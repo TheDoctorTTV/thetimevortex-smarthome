@@ -41,9 +41,15 @@ All of them are skipped when the user has reduced motion turned on.
 - **Nav pill.** One shared pill (`#nav-ind`) slides and stretches between
   tabs (`moveNavIndicator()`). A `ResizeObserver` snaps it back in place when
   sizes change.
-- **Page expand.** A `data-goto` button grows the new page out of itself as a
-  `clip-path: circle()`. `clip-path` hides instead of scaling, so text stays
-  sharp.
+- **Page expand.** A `data-goto` button (⚙ on About, ← on Settings) grows a
+  circle in its own background color until it fills the window, swaps the
+  pages underneath, then fades the circle out (`expandPage()`). The circle
+  is a plain `.page-expand` div animated with `transform` and `opacity` only,
+  so the compositor does it and the page isn't redrawn each frame. An earlier
+  version animated `clip-path` on the whole page, which redraws every frame
+  and stuttered on large desktop windows. The new page gets `.no-fade` so it
+  doesn't replay its fade-in after the circle is gone (that was a blink at
+  the end); the class is dropped once the page is hidden again.
 - **Morph pop-ups.** `morphOpen` / `morphClose` grow a modal out of the
   element that opened it (light panel from its tile, release notes from its
   button). A contentless `.morph-ghost` animates between the two boxes and the
@@ -58,8 +64,11 @@ All of them are skipped when the user has reduced motion turned on.
 Hidden until the app icon on About is tapped 7 times (like Android's
 developer options). Stored in `localStorage` (`debug-unlocked`). Cards:
 Console (the log), Device status (raw `DeviceStatus` JSON), Config (local
-keys masked unless ticked), App info. **Copy debug report** copies it all
-with local keys always masked.
+keys masked unless ticked), App info (version, config folder, …). These
+cards show real names, since they're only on your own screen. **Copy debug
+report** copies it all, masked for sending privately (see the masking table
+below): names, IDs and paths masked, keys and the cloud Access ID hidden,
+local IPs kept.
 
 ### Log (Console card)
 
@@ -69,7 +78,8 @@ the log and comes again whenever the day changes.
 
 | Level | What goes there |
 |-------|-----------------|
-| DEBUG | Routine detail, shown dimmed: every device reply with how long it took (`Lamp (kasa, 10.0.0.53): read OK in 84 ms, on`), page changes, tray clicks, window hidden to the tray, toasts, the executable path, WebKit variables. |
+| VERBOSE | Only while **Verbose logging** is on (see below), shown dimmed and italic. |
+| DEBUG | Routine detail, shown dimmed: every device reply with how long it took (`Device 3fa2 (kasa, 10.0.0.53): read OK in 84 ms, on`), page changes, tray clicks, window hidden to the tray, toasts, the executable path, WebKit variables. |
 | INFO  | Things the user did or that changed: power and light changes, saved/removed devices and groups, reorders, every changed setting (`Setting close_to_tray: false → true`), tray menu items, links opened, start-with-system entries written or removed, a second launch showing the window, scans, imports, updates. Startup: version, OS, config folder, how it was started, AppImage path, desktop/session/GDK backend. |
 | WARN  | Something failed: device errors, error toasts, a link that couldn't be opened. |
 | ERROR | Cloud import failures, JavaScript errors and unhandled promise rejections. |
@@ -78,6 +88,68 @@ the log and comes again whenever the day changes.
   Its lines start with `UI:`.
 - **Never logged:** local keys and the cloud secret. The cloud Access ID
   only shows as "changed".
+- **Masking** happens at two levels (logger.rs):
+
+  | What | Stored, so in **everything** | On screen (Console card) only |
+  |---|---|---|
+  | Saved device / group name or ID | `Device 3fa2` / `Group 07c1` | |
+  | Home folder | `~` | |
+  | IPv4 address | kept | `x.x.x.53` (last number kept) |
+
+  What gets **shared** keeps full local IPs, because those reports are meant
+  to be sent privately and IPs help with network problems: **Save** (the
+  file), **Copy all** and **Copy debug report** (`get_logs` with
+  `shared: true`). Device names are never shown in any of them, since people
+  often name devices after people.
+
+  - **Stored masking** is done in `logger::push`, so no call site has to
+    remember it. The labels are a 16-bit FNV-1a hash of the ID, the same in
+    every line and run. `logger::sync()` collects names and IDs on every
+    config load and change; whole words only, and names under 2 characters
+    are skipped. The list only grows while running, so renamed or removed
+    devices stay masked. Lines about a device the config doesn't know yet
+    (a Kasa lookup) use `logger::device_label(id)` directly.
+  - **IP masking** (`mask_ipv4`) only matches four numbers of 0–255, so
+    versions like `131.0.2903.112` are left alone.
+  - **Home folder:** `$HOME` / `%USERPROFILE%`, skipped if it's `/` or one
+    level deep (Android).
+  - **The debug report** also runs its other parts (app info, device status,
+    config) through the `mask_text` command, so names, IDs and paths are
+    masked there too. Local keys are always `•••` and the cloud Access ID is
+    `(hidden)`.
+
+#### Verbose logging
+
+A switch on Debug → Console (`verbose_logging`, off by default). It's
+turned off when the Debug tab is hidden, and at launch if the tab isn't
+unlocked on this device. `verbose!()` formats nothing while it's off, and
+`log_ui` drops the UI's VERBOSE lines.
+
+- **Snapshot**, when switched on and at every launch while on:
+  `log_verbose_snapshot()` (lib.rs) logs the app version, the system facts
+  from `system.rs`, the WebView version (`tauri::webview_version()`), and
+  every saved device (protocol, IP, Tuya version, switch DP, whether a local
+  key is set) and group (its members). `logClientInfo()` (app.js) adds only
+  what the webview itself knows: window size and scale, language, time zone,
+  reduced motion.
+
+  **Hardware and OS come from the system, never the web engine.** Web
+  engines hide or fake them so sites can't fingerprint people: WebKitGTK
+  reports every GPU as `Apple GPU` and always says `X11` in its user agent,
+  and Chromium (WebView2, Android) may start doing the same. `system.rs`:
+
+  | | OS | CPU | GPU | RAM |
+  |---|---|---|---|---|
+  | Linux | `/etc/os-release`, kernel | `/proc/cpuinfo` | `/sys/class/drm/cardN/device` vendor/device ID and driver, named from `pci.ids` (`/usr/share/hwdata` or `/usr/share/misc`) | `/proc/meminfo` |
+  | Windows | Registry `CurrentVersion` (build ≥ 22000 → Windows 11, since `ProductName` still says 10) | Registry `CentralProcessor\0` | Registry display class `{4d36e968-…}\NNNN`: `DriverDesc`, `DriverVersion` | `GlobalMemoryStatusEx` |
+  | Android | `getprop` version and API level, kernel | `ro.soc.*` (12+) or `ro.board.platform` | `ro.hardware.egl` (driver family, e.g. `adreno`): no GPU name without a graphics context | `/proc/meminfo` |
+
+  Plus CPU threads everywhere, and the phone's maker and model on Android.
+  Never: host or user name, serial numbers, the GPU UUID in
+  `/proc/driver/nvidia`, MAC addresses.
+- **Every device reply** in full (`DeviceStatus` as JSON: model, kind, light
+  capabilities, power, errors).
+- **Scans:** which addresses have port 6668 or 9999 open.
 - **Save** writes `SmartHome-log-<date>_<time>.txt`, with a header (version,
   OS, time and time zone), to the Downloads folder and opens it in the file
   manager. On Android it goes to the shared `Download` folder
@@ -207,8 +279,12 @@ Routers can move a device to a new IP. Settings → Network scan:
 
 | Setting | Config key | Default |
 |---|---|---|
-| Scan automatically | `auto_scan`, `auto_scan_interval` (min) | off, 60 |
+| Scan automatically (Off, 5 min … 24 h) | `auto_scan_interval` (min, 0 = off) | off |
 | Scan when a device can't be reached | `scan_on_failure` | on |
+
+Configs from before 0.3.1-alpha2 had a separate `auto_scan` switch.
+`Config::load` reads it once (`skip_serializing`, so it's never written back)
+and turns `auto_scan: false` into `auto_scan_interval: 0`.
 
 One `scanning` flag stops scans overlapping. Scan-on-failure runs at most
 every 5 minutes, so an unplugged device doesn't trigger a scan per refresh.
@@ -249,6 +325,45 @@ machine's `libgpg-error.so.0` (its path differs per distro: Debian/Ubuntu
 it to `cargo tauri build --config` as `bundle.linux.appimage.files`, which
 copies it into the AppImage's `usr/lib`, so the two always match. libgpg-error
 is backward compatible, so the newer copy is safe on older hosts.
+
+## Releases
+
+`.github/workflows/release.yml` runs `build-all.sh` on GitHub (Ubuntu 22.04)
+and publishes the three files.
+
+```
+push tag v<version>  ──► checks ──► build-all.sh ──► GitHub release
+"Run workflow"       ──► checks ──► build-all.sh ──► run artifacts (no release)
+```
+
+**To release:**
+
+1. Set `version` in `src-tauri/Cargo.toml`, and `prerelease` under
+   `[package.metadata]` (`true` → pre-release, `false` → latest). It must be
+   a TOML boolean, not `"true"`.
+2. In `CHANGELOG.md`, rename `[Unreleased]` to `[<version>] - <date>` and add
+   a new empty `[Unreleased]` above it.
+3. Commit, then `git tag v<version>` and `git push origin v<version>`.
+
+**Checks** (before the build, so a mistake fails in seconds): the tag must be
+`v` + the Cargo.toml version; `prerelease` must be `true` or `false`;
+`CHANGELOG.md` must have notes under `## [<version>]` (the lines up to the next
+`## [` heading become the release body). A manual run only warns about missing
+notes.
+
+**Android signing key:** restored from the repository secrets
+`ANDROID_KEYSTORE_B64` (`base64 -w0 android-keystore/release.jks`) and
+`STOREPASSWORD` (the password only), alias `switchboard`. `keytool -list`
+checks them before building. It has to be the same key as local builds, or
+Android refuses the APK as an update.
+
+**Why `setup-deps.sh` isn't used in CI:** it prompts (`apt install` without
+`-y`, the SDK download question, `sdkmanager --licenses`) and would create a
+new signing key. The workflow installs the same packages without prompts, and
+takes the Android versions from `build-common.sh`.
+
+**AppImage on Ubuntu 22.04:** glibc 2.35, so it runs on more distros than one
+built on a rolling distro.
 
 ## Opening links
 
@@ -333,10 +448,12 @@ menu has Show, Check for updates, website, GitHub, Quit.
 From the GitHub releases of `REPO` (`lib.rs`), code in `updates.rs`, UI on
 About. The **Pre-releases** box (`update_prerelease`) switches between
 releases only and pre-releases only. Any listed version can be installed,
-including reinstall and downgrade.
+including reinstall and downgrade. Updates are always checked on launch
+(quietly: the pill on About only changes; there's no setting for it).
 
 - **Versions** are compared numerically; a version without a suffix beats the
-  same with one. Keep `version` in `Cargo.toml` and `tauri.conf.json` equal.
+  same with one. The version lives only in `Cargo.toml`: `tauri.conf.json`
+  has no `version`, so Tauri uses Cargo's.
 - **Release files:** `.AppImage` (replaces `$APPIMAGE`), `.exe` (running exe
   renamed to `.old`, deleted next launch), `.apk` (opens Android's installer).
 - **Safety:** the URL must start with

@@ -117,11 +117,13 @@ body::before {
 main { flex: 1; min-width: 0; padding: 34px 48px 40px; }
 .page { display: none; animation: fade .18s ease; }
 .page.active { display: block; }
-/* Page expanding out of a button (expandPage in app.js): pulled out of the
-   flow over <main> while its circle grows; the page it covers stays shown
-   underneath with .leaving. Box, padding and clip-path come from JS. */
-.page.expanding { position: fixed; z-index: 5; overflow: hidden; background: var(--bg); animation: none; }
-.page.leaving { display: block; animation: none; transform-origin: 50% 30%; }
+/* Page expand (expandPage in app.js): .leaving keeps the old page shown
+   while the circle grows, .waiting hides the new one until the swap, and
+   .no-fade stops it replaying its fade-in once the circle has gone. */
+.page.leaving { display: block; animation: none; }
+.page.waiting { display: none; }
+.page.no-fade { animation: none; }
+.page-expand { position: fixed; z-index: 5; border-radius: 50%; pointer-events: none; will-change: transform, opacity; }
 @keyframes fade { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
 
 /* Page header: title (and status pill) centered, page actions in the top-right
@@ -494,6 +496,7 @@ html.scanning .app, html.scanning .modal, html.scanning body::before { visibilit
 .console .WARN { color: var(--warn); }
 .console .ERROR { color: var(--bad); }
 .console .DEBUG { color: var(--faint); }
+.console .VERBOSE { color: var(--faint); font-style: italic; }
 
 /* ------------------------------------------------------------ about */
 .about { text-align: center; padding-top: 0; display: flex; flex-direction: column; align-items: center; }

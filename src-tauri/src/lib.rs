@@ -7,6 +7,7 @@ mod desktop;
 mod kasa;
 mod scan;
 mod share;
+mod system;
 mod transfer;
 mod tuya;
 mod updates;
@@ -42,6 +43,7 @@ impl AppState {
     fn update<F: FnOnce(&mut Config)>(&self, f: F) -> Result<Config, String> {
         let mut cfg = self.cfg.lock().unwrap();
         f(&mut cfg);
+        logger::sync(&cfg);
         cfg.save(&self.dir)?;
         Ok(cfg.clone())
     }
@@ -151,6 +153,11 @@ async fn talk(state: &AppState, id: &str, act: Act) -> DeviceStatus {
     } else {
         // The reason itself is logged as a warning where it happened.
         debug!("{label} ({proto}, {}): {what} failed after {ms} ms", dev.ip.trim());
+    }
+    if logger::verbose() {
+        if let Ok(json) = serde_json::to_string(&status) {
+            verbose!("{label} reply: {json}");
+        }
     }
     status
 }
@@ -307,7 +314,12 @@ fn save_settings(app: tauri::AppHandle, state: State<'_, AppState>, settings: Se
     #[cfg(not(any(target_os = "windows", target_os = "linux")))]
     let _ = app;
     log_setting_changes(&state.config().settings, &settings);
-    state.update(|c| c.settings = settings)
+    let verbose_on = settings.verbose_logging && !state.config().settings.verbose_logging;
+    let cfg = state.update(|c| c.settings = settings)?;
+    if verbose_on {
+        log_verbose_snapshot(&cfg);
+    }
+    Ok(cfg)
 }
 
 /// One line per setting that changed, e.g. `Setting close_to_tray: false → true`.
@@ -363,7 +375,7 @@ fn save_device(state: State<'_, AppState>, device: Device, original_id: Option<S
     if device.id != original && cfg.devices.iter().any(|d| d.id == device.id) {
         return Err("Another device already uses that ID".into());
     }
-    info!("Saved device {}", if device.name.is_empty() { &device.id } else { &device.name });
+    info!("Saved {}", logger::device_label(&device.id));
     state.update(|c| {
         // A changed ID is changed in the groups too, so the device stays in them.
         if device.id != original {
@@ -382,7 +394,7 @@ fn save_device(state: State<'_, AppState>, device: Device, original_id: Option<S
 
 #[tauri::command]
 fn remove_device(state: State<'_, AppState>, id: String) -> Result<Config, String> {
-    info!("Removed device {id}");
+    info!("Removed {}", logger::device_label(&id));
     state.update(|c| {
         c.devices.retain(|d| d.id != id);
         // It leaves its groups; a group with nobody left goes too.
@@ -416,7 +428,7 @@ fn save_group(state: State<'_, AppState>, group: Group) -> Result<Config, String
             }
         };
     }
-    info!("Saved group {} ({} device(s))", group.name, group.members.len());
+    info!("Saved {} ({} device(s))", logger::group_label(&group.id), group.members.len());
     state.update(|c| match c.groups.iter_mut().find(|g| g.id == group.id) {
         Some(g) => *g = group,
         None => c.groups.push(group),
@@ -425,7 +437,7 @@ fn save_group(state: State<'_, AppState>, group: Group) -> Result<Config, String
 
 #[tauri::command]
 fn remove_group(state: State<'_, AppState>, id: String) -> Result<Config, String> {
-    info!("Removed group {id}");
+    info!("Removed {}", logger::group_label(&id));
     state.update(|c| c.groups.retain(|g| g.id != id))
 }
 
@@ -461,7 +473,7 @@ async fn kasa_lookup(state: State<'_, AppState>, ip: String) -> Result<KasaLooku
     let lock = state.device_lock(&ip);
     let _guard = lock.lock().await;
     let info = kasa::get_info(&ip, Duration::from_secs(5)).await?;
-    info!("Kasa device at {ip}: {} ({}), ID {}", info.alias, info.model, info.id);
+    info!("Kasa device at {ip}: {}, {}", info.model, logger::device_label(&info.id));
     Ok(KasaLookup { id: info.id, name: info.alias, model: info.model })
 }
 
@@ -514,6 +526,8 @@ async fn scan_network(state: State<'_, AppState>) -> Result<ScanResult, String> 
     );
     let open_ips = open.remove(&tuya::PORT).unwrap_or_default();
     let kasa_open = open.remove(&kasa::PORT).unwrap_or_default();
+    verbose!("Port {} open on: {}", tuya::PORT, open_ips.join(", "));
+    verbose!("Port {} open on: {}", kasa::PORT, kasa_open.join(", "));
     info!(
         "Tuya: heard {} discovery broadcast(s), port {} open on {} address(es)",
         bcast.len(),
@@ -748,9 +762,18 @@ async fn cloud_import(
     Ok(ImportResult { added, updated, config })
 }
 
+/// `shared`: Copy all and the debug report (full local IPs). Without it, the
+/// Console card's view (IPs masked too). See logger.rs.
 #[tauri::command]
-fn get_logs() -> Vec<logger::LogLine> {
-    logger::snapshot()
+fn get_logs(shared: Option<bool>) -> Vec<logger::LogLine> {
+    logger::snapshot(shared.unwrap_or(false))
+}
+
+/// The debug report's other parts (app info, device status, config) get the
+/// same masking as stored log lines: names, IDs and the home folder.
+#[tauri::command]
+fn mask_text(text: String) -> String {
+    logger::mask(&text)
 }
 
 #[tauri::command]
@@ -782,6 +805,8 @@ fn log_ui(level: String, message: String) {
         "ERROR" => "ERROR",
         "WARN" => "WARN",
         "DEBUG" => "DEBUG",
+        "VERBOSE" if logger::verbose() => "VERBOSE",
+        "VERBOSE" => return,
         _ => "INFO",
     };
     logger::push(level, format!("UI: {message}"));
@@ -859,6 +884,43 @@ fn log_environment(config_dir: &std::path::Path) {
             var("WEBKIT_DISABLE_DMABUF_RENDERER"),
             var("WEBKIT_FORCE_DMABUF_RENDERER")
         );
+    }
+}
+
+/// Verbose logging: what the app runs on (system.rs) and what's saved, with
+/// nothing that identifies the user (names, IDs and paths are masked by the
+/// logger; local keys only say whether they're set). Logged when verbose is
+/// switched on and at every launch while it stays on. The UI adds only what
+/// the webview itself knows (window, scale, language): `logClientInfo()`.
+fn log_verbose_snapshot(cfg: &Config) {
+    if !logger::verbose() {
+        return;
+    }
+    verbose!("── Verbose snapshot ──");
+    verbose!("App v{} ({} {})", env!("CARGO_PKG_VERSION"), std::env::consts::OS, std::env::consts::ARCH);
+    for (label, value) in system::facts() {
+        verbose!("{label}: {value}");
+    }
+    match tauri::webview_version() {
+        Ok(v) => verbose!("WebView: {v}"),
+        Err(e) => verbose!("WebView version unknown: {e}"),
+    }
+    verbose!("Saved: {} device(s), {} group(s)", cfg.devices.len(), cfg.groups.len());
+    for d in &cfg.devices {
+        let proto = if d.protocol.is_empty() { "no protocol" } else { d.protocol.as_str() };
+        let ip = if d.ip.trim().is_empty() { "no IP" } else { d.ip.trim() };
+        let tuya = if d.is_tuya() {
+            let dp = if d.switch_dp.is_empty() { "auto" } else { d.switch_dp.as_str() };
+            let key = if d.key.is_empty() { "missing" } else { "set" };
+            format!(", version {}, switch DP {dp}, local key {key}", d.version)
+        } else {
+            String::new()
+        };
+        verbose!("{} ({proto}, {ip}){tuya}", logger::device_label(&d.id));
+    }
+    for g in &cfg.groups {
+        let members: Vec<String> = g.members.iter().map(|m| logger::device_label(m)).collect();
+        verbose!("{}: {}", logger::group_label(&g.id), members.join(", "));
     }
 }
 
@@ -1100,12 +1162,14 @@ pub fn run() {
             let dir = app.path().app_config_dir()?;
             let migrated = migrate_old_config(&dir);
             let cfg = Config::load(&dir);
+            logger::sync(&cfg);
             info!("TheTimeVortex SmartHome v{} started", env!("CARGO_PKG_VERSION"));
             if migrated {
                 info!("Copied your settings and devices from the old Switchboard folder");
             }
             info!("Loaded {} device(s) and {} group(s)", cfg.devices.len(), cfg.groups.len());
             log_environment(&dir);
+            log_verbose_snapshot(&cfg);
             updates::cleanup_after_update(app.handle());
             // The window starts hidden (tauri.conf.json) so "Start minimized"
             // never flashes it. Everything else shows it here.
@@ -1164,6 +1228,7 @@ pub fn run() {
             scan_network,
             cloud_import,
             get_logs,
+            mask_text,
             clear_logs,
             check_updates,
             install_update,
