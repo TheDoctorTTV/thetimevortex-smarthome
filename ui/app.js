@@ -29,22 +29,33 @@ const THEMES = [
 const PROTOCOLS = [["tuya", "Tuya (Smart Life)"], ["kasa", "Kasa (TP-Link)"]];
 const protoName = (p) => PROTOCOLS.find(([v]) => v === p)?.[1].replace(/ \(.*\)$/, "") || p;
 
+/* Icons: Tabler Icons (outline), MIT license, (c) 2020-2026 Paweł Kuna,
+   https://github.com/tabler/tabler-icons. Each is pasted as its inner paths
+   (24×24, stroke-based); size and stroke come from style.css. */
 const POWER_SVG =
-  '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v8"/><path d="M7.05 6.05a7 7 0 1 0 9.9 0"/></svg>';
-// US outlet face (two slots + ground), shown in the round badge on each plug tile.
+  '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 6a7.75 7.75 0 1 0 10 0"/><path d="M12 4l0 8"/></svg>';
+// Outlet (Tabler "outlet"), shown in the round badge on each plug tile.
 const OUTLET_SVG =
-  '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 7v4.5M15.5 7v4.5"/><path d="M10.5 16.5a1.5 1.5 0 0 1 3 0V18h-3z" class="fill"/></svg>';
+  '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6a2 2 0 0 1 2 -2h12a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2l0 -12"/><path d="M8.5 12a.5 .5 0 1 0 1 0a.5 .5 0 1 0 -1 0" fill="currentColor"/><path d="M14.5 12a.5 .5 0 1 0 1 0a.5 .5 0 1 0 -1 0" fill="currentColor"/></svg>';
 // Two overlapping squares, for group tiles.
 const GROUP_SVG =
-  '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="8.5" width="11" height="11" rx="3"/><path d="M9.5 5.5a2.5 2.5 0 0 1 2.5-2h6a2.5 2.5 0 0 1 2.5 2.5v6a2.5 2.5 0 0 1-2 2.45"/></svg>';
+  '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5a2 2 0 0 1 2 -2h10a2 2 0 0 1 2 2v10a2 2 0 0 1 -2 2h-10a2 2 0 0 1 -2 -2l0 -10"/><path d="M17 17v2a2 2 0 0 1 -2 2h-10a2 2 0 0 1 -2 -2v-10a2 2 0 0 1 2 -2h2"/></svg>';
 // Grip (☰-style dots), the drag handle on tiles in edit mode.
 const GRIP_SVG =
-  '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01"/></svg>';
+  '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5a1 1 0 1 0 2 0a1 1 0 1 0 -2 0"/><path d="M8 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0"/><path d="M8 19a1 1 0 1 0 2 0a1 1 0 1 0 -2 0"/><path d="M14 5a1 1 0 1 0 2 0a1 1 0 1 0 -2 0"/><path d="M14 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0"/><path d="M14 19a1 1 0 1 0 2 0a1 1 0 1 0 -2 0"/></svg>';
 const gripButton = (label) =>
   `<button type="button" class="drag-handle" title="Drag to reorder (or use the arrow keys)" aria-label="Move ${esc(label)}">${GRIP_SVG}</button>`;
+const MINUS_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l14 0"/></svg>';
+const PLUS_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5l0 14"/><path d="M5 12l14 0"/></svg>';
+// A tile's corner in edit mode: the grip, and on a room's tab a − before it
+// that takes the tile out of the room (the device or group itself stays).
+const editCorner = (id, name) => (openRoom()
+  ? `<div class="edit-corner"><button type="button" class="tile-minus" data-unroom="${esc(id)}"
+      title="Take out of this room" aria-label="Take ${esc(name)} out of this room">${MINUS_SVG}</button>${gripButton(name)}</div>`
+  : gripButton(name));
 // Light bulb, for devices that report themselves as a bulb or light strip.
 const BULB_SVG =
-  '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18h6M10 21h4"/><path d="M12 3a6 6 0 0 0-3.6 10.8c.7.6 1.1 1.3 1.1 2.2h5c0-.9.4-1.6 1.1-2.2A6 6 0 0 0 12 3z"/></svg>';
+  '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h1m8 -9v1m8 8h1m-15.4 -6.4l.7 .7m12.1 -.7l-.7 .7"/><path d="M9 16a5 5 0 1 1 6 0a3.5 3.5 0 0 0 -1 3a2 2 0 0 1 -4 0a3.5 3.5 0 0 0 -1 -3"/><path d="M9.7 17l4.6 0"/></svg>';
 
 /* ================================================================ state */
 
@@ -95,10 +106,25 @@ function confirmBox(title, text, yes = "OK") {
     $("#modal-text").textContent = text;
     $("#modal-yes").textContent = yes;
     $("#modal").hidden = false;
-    const done = (v) => { $("#modal").hidden = true; resolve(v); };
+    // Every confirm box logs the choice. Only the title: the text can name devices.
+    const done = (v) => { $("#modal").hidden = true; log("INFO", `Confirm "${title}": ${v ? yes : "Cancel"}`); resolve(v); };
     $("#modal-yes").onclick = () => done(true);
     $("#modal-no").onclick = () => done(false);
   });
+}
+
+/* Round icon buttons (↻): the icon itself spins while fn runs, and when
+   it's done it finishes the turn it's on instead of stopping mid-way. */
+async function spinWhile(btn, fn) {
+  if (btn.classList.contains("spinning")) return;
+  btn.classList.add("spinning");
+  try { return await fn(); }
+  finally {
+    const svg = btn.querySelector("svg");
+    const stop = () => btn.classList.remove("spinning");
+    if (reduceMotion() || !svg?.getAnimations().length) stop();
+    else svg.addEventListener("animationiteration", stop, { once: true });
+  }
 }
 
 async function withSpinner(btn, fn) {
@@ -124,15 +150,6 @@ async function copyText(text, done) {
 }
 
 const isMobile = () => ["android", "ios"].includes(info.platform);
-
-function ago(date) {
-  if (!date) return "Never";
-  const s = Math.round((Date.now() - date) / 1000);
-  if (s < 10) return "Just now";
-  if (s < 60) return `${s} seconds ago`;
-  const m = Math.round(s / 60);
-  return m === 1 ? "1 minute ago" : m < 60 ? `${m} minutes ago` : date.toLocaleTimeString();
-}
 
 /* ================================================================ navigation */
 
@@ -248,25 +265,29 @@ function relRect(el, box) {
   return { x: r.left - b.left, y: r.top - b.top, w: r.width, h: r.height };
 }
 
-/* Moves the accent pill (#nav-ind) behind the active tab. With animate, it
-   doesn't just slide: the edge facing the new tab runs ahead and the back
-   edge lags, so the pill stretches toward it and thins a little (keyframe
-   at 42 %), then catches up and settles with a slight overshoot. Starting
-   from the pill's current box means a tap mid-animation carries on smoothly. */
-function moveNavIndicator(animate = true) {
-  const ind = $("#nav-ind"), tabs = $("#tabs");
-  const target = navTarget();
-  if (!target) { ind.classList.remove("ready"); return; }
-  const from = relRect(ind, tabs); // read before cancelling: includes any running animation
-  const to = relRect(target, tabs);
-  const box = (r) => ({ left: `${r.x}px`, top: `${r.y}px`, width: `${r.w}px`, height: `${r.h}px` });
+/* Moves an indicator (the sidebar's accent pill, the open room tab) to
+   cover `target`, both inside `box`. With animate, it doesn't just slide:
+   the edge facing the new spot runs ahead and the back edge lags, so it
+   stretches toward it and thins a little (keyframe at 42 %), then catches
+   up and settles with a slight overshoot. Starting from its current box
+   means a tap mid-animation carries on smoothly. `thin: false` keeps the
+   height (the room tab must stay on the banner's edge). Returns true if it
+   animated. Scroll offsets count, for a box that scrolls sideways. */
+function slideIndicator(ind, box, target, animate = true, thin = true) {
+  const at = (el) => {
+    const r = relRect(el, box);
+    return { x: r.x + box.scrollLeft, y: r.y + box.scrollTop, w: r.w, h: r.h };
+  };
+  const from = at(ind); // read before cancelling: includes any running animation
+  const to = at(target);
+  const css = (r) => ({ left: `${r.x}px`, top: `${r.y}px`, width: `${r.w}px`, height: `${r.h}px` });
   ind.getAnimations().forEach((a) => a.cancel());
-  Object.assign(ind.style, box(to));
+  Object.assign(ind.style, css(to));
 
   const moved = Math.abs(to.x - from.x) + Math.abs(to.y - from.y) > 1;
   if (!animate || !moved || !ind.classList.contains("ready") || reduceMotion()) {
     ind.classList.add("ready");
-    return;
+    return false;
   }
 
   // One axis at a time: start/end edges halfway through the move.
@@ -281,14 +302,24 @@ function moveNavIndicator(animate = true) {
   let [mx, mw] = stretch(from.x, from.w, to.x, to.w);
   let [my, mh] = stretch(from.y, from.h, to.y, to.h);
   // Thin it across the direction of travel, keeping it centered.
-  if (Math.abs(to.x - from.x) >= Math.abs(to.y - from.y)) { my += mh * 0.07; mh *= 0.86; }
+  if (!thin) { /* keep its height */ }
+  else if (Math.abs(to.x - from.x) >= Math.abs(to.y - from.y)) { my += mh * 0.07; mh *= 0.86; }
   else { mx += mw * 0.03; mw *= 0.94; }
 
   ind.animate([
-    { ...box(from), easing: "cubic-bezier(.4,0,.2,1)" },
-    { ...box({ x: mx, y: my, w: mw, h: mh }), offset: 0.42, easing: "cubic-bezier(.3,1.35,.55,1)" },
-    box(to),
+    { ...css(from), easing: "cubic-bezier(.4,0,.2,1)" },
+    { ...css({ x: mx, y: my, w: mw, h: mh }), offset: 0.42, easing: "cubic-bezier(.3,1.35,.55,1)" },
+    css(to),
   ], { duration: 480 });
+  return true;
+}
+
+// The sidebar's accent pill (#nav-ind), behind the active tab.
+function moveNavIndicator(animate = true) {
+  const ind = $("#nav-ind"), tabs = $("#tabs");
+  const target = navTarget();
+  if (!target) { ind.classList.remove("ready"); return; }
+  if (!slideIndicator(ind, tabs, target, animate)) return;
 
   // Restart the icon bounce on the tab the pill is heading to.
   const item = $(".tabs .nav-item.active");
@@ -489,11 +520,31 @@ function morphClose(modal) {
 
 /* ================================================================ home */
 
+// el.animate, or nothing when the system asks for reduced motion.
+const anim = (el, frames, opts) => (el && !reduceMotion() ? el.animate(frames, opts) : null);
+const POP = "cubic-bezier(.3,1.4,.5,1)";
+
+// Pops each element in, a little after the one before it.
+function popIn(els, from = 0.5, step = 25) {
+  els.forEach((el, i) => anim(el, [{ opacity: 0, transform: `scale(${from})` }, { opacity: 1, transform: "none" }],
+    { duration: 320, delay: Math.min(i, 12) * step, easing: POP, fill: "backwards" }));
+}
+
+/* Edit mode on/off: the ✎/✓ icon turns into the other, and the tiles'
+   corner buttons pop in (grip and −, or ⏻ again), with the + square and the
+   hint sliding in. */
 function setEditMode(on) {
   editMode = on && cfg.devices.length > 0;
   $("#btn-edit").classList.toggle("active", editMode);
   $("#btn-edit").title = editMode ? "Done editing" : "Edit devices";
   renderHome();
+  anim($(`#btn-edit ${editMode ? ".i-done" : ".i-edit"}`),
+    [{ transform: "rotate(-90deg) scale(.4)", opacity: 0 }, { transform: "none", opacity: 1 }], { duration: 360, easing: POP });
+  popIn($$(editMode ? "#plug-grid .drag-handle, #plug-grid .tile-minus" : "#plug-grid .power"), 0.3);
+  if (editMode) {
+    popIn($$("#plug-grid .add-tile"), 0.85);
+    anim($("#edit-hint"), [{ opacity: 0, transform: "translateY(-6px)" }, { opacity: 1, transform: "none" }], { duration: 260, easing: "ease-out" });
+  }
 }
 
 /* A group's tile, before the device tiles. Its state is worked out from
@@ -516,7 +567,7 @@ function groupTile(g) {
   const litLights = sts.filter((st) => st.on === true && st.light);
   if (litLights.length && litLights.every((st) => st.light.circadian)) state += " · Auto";
   if (lit?.light.dimmable) state += ` · ${lit.light.shade.brightness} %`;
-  const corner = editMode ? gripButton(g.name) :
+  const corner = editMode ? editCorner(g.id, g.name) :
     `<button class="power ${on ? "on" : ""}" data-group-power="${esc(g.id)}" ${isBusy ? "disabled" : ""}
        title="${on ? "Turn all off" : "Turn all on"}">${isBusy ? '<span class="spin"></span>' : POWER_SVG}</button>`;
   const below = editMode ? `<div class="meta">Tap to edit</div>`
@@ -702,9 +753,17 @@ function onTileDragEnd(_e, cancelled = false) {
   ], { duration: 220, easing: "cubic-bezier(.2,.9,.25,1)", fill: "forwards" }).onfinish = land;
 }
 
+// On a room's tab the order is the room's own: the moved kind in its new
+// order, the other kind as it was (groups still first).
 async function saveTileOrder(kind, ids) {
+  const room = openRoom();
   try {
-    cfg = await invoke(kind === "group" ? "reorder_groups" : "reorder_devices", { ids });
+    if (room) {
+      const other = kindTiles(kind === "group" ? "tile" : "group").map(tileId);
+      cfg = await invoke("reorder_room", { id: room.id, ids: kind === "group" ? [...ids, ...other] : [...other, ...ids] });
+    } else {
+      cfg = await invoke(kind === "group" ? "reorder_groups" : "reorder_devices", { ids });
+    }
   } catch (e) {
     toast(errText(e), true);
   }
@@ -742,18 +801,121 @@ function wireTileDrag() {
   });
 }
 
+/* ---------------------------------------------------- rooms
+   A room is its own tab on Home, only for organizing: name + members
+   (group and device IDs, in the room's own tile order). An item is in one
+   room at most. The Home tab shows everything in the Home order; a room's
+   tab shows its items in its own order (groups still first). The tab row
+   only shows once a room exists; the open tab is remembered. */
+
+let homeTab = localStorage.getItem("home-tab") || ""; // room ID, "" = Home
+let shownTiles = null;       // { key: tab, ids } of the last Home draw, to spot new tiles
+
+const roomById = (rid) => (cfg.rooms || []).find((r) => r.id === rid);
+// The open room, or null on the Home tab (also when the saved room is gone).
+const openRoom = () => roomById(homeTab) || null;
+
+// The tab order: Home, then the rooms.
+const tabIndex = (rid) => (rid ? (cfg.rooms || []).findIndex((r) => r.id === rid) + 1 : 0);
+
+/* Switching tabs: the open tab slides over (renderRoomTabs), and the new
+   tab's tiles come in from the side it's on, a little staggered. */
+function setHomeTab(rid) {
+  if (rid === homeTab) return;
+  const dir = Math.sign(tabIndex(rid) - tabIndex(homeTab)) || 1;
+  homeTab = rid;
+  localStorage.setItem("home-tab", rid);
+  const r = openRoom();
+  log("DEBUG", `Home tab: ${r ? r.name : "Home"}`);
+  renderHome();
+  $$("#plug-grid > *, #room-empty:not([hidden])").forEach((el, i) => anim(el,
+    [{ opacity: 0, transform: `translateX(${dir * 28}px)` }, { opacity: 1, transform: "none" }],
+    { duration: 300, delay: Math.min(i, 10) * 22, easing: "cubic-bezier(.2,.9,.25,1)", fill: "backwards" }));
+}
+
+// The open tab's tiles: groups first, then devices, each in the tab's order.
+function tabItems() {
+  const r = openRoom();
+  if (!r) return { groups: cfg.groups || [], devices: cfg.devices };
+  return {
+    groups: r.members.map(groupById).filter(Boolean),
+    devices: r.members.map((id) => cfg.devices.find((d) => d.id === id)).filter(Boolean),
+  };
+}
+
+// Every device the open tab covers: its devices plus its groups' members.
+// The banner and All off / All on work on these.
+function tabDevices() {
+  const { groups, devices } = tabItems();
+  if (!openRoom()) return devices;
+  const ids = new Set([...devices.map((d) => d.id), ...groups.flatMap((g) => g.members)]);
+  return cfg.devices.filter((d) => ids.has(d.id));
+}
+
+let shownRooms = null;       // room IDs the tab row showed last time (new ones grow in)
+
+function renderRoomTabs() {
+  const rooms = cfg.rooms || [];
+  const box = $("#room-tabs");
+  const wasHidden = box.hidden;
+  box.hidden = !rooms.length;
+  if (!rooms.length) { shownRooms = new Set(); return; }
+  const cur = openRoom()?.id || "";
+  // The indicator stays (it slides from where it is). The tabs are only
+  // redrawn when the rooms or their names change, so a tab that's growing
+  // in isn't replaced halfway; otherwise just the active one moves.
+  let ind = $("#tab-ind");
+  if (!ind) { ind = document.createElement("span"); ind.id = "tab-ind"; ind.className = "tab-ind"; box.append(ind); }
+  const sig = JSON.stringify(rooms.map((r) => [r.id, r.name]));
+  if (box.dataset.sig !== sig) {
+    box.dataset.sig = sig;
+    $$(".room-tab", box).forEach((b) => b.remove());
+    box.insertAdjacentHTML("beforeend", `<button class="room-tab" data-tab=""><span>Home</span></button>` +
+      rooms.map((r) => `<button class="room-tab" data-tab="${esc(r.id)}" data-room="${esc(r.id)}"
+        title="${esc(r.name)}"><span>${esc(r.name)}</span></button>`).join(""));
+  }
+  $$(".room-tab", box).forEach((b) => b.classList.toggle("active", b.dataset.tab === cur));
+  const active = $(".room-tab.active", box);
+  active.scrollIntoView({ block: "nearest", inline: "nearest" });
+  // New tabs (a room just made) open up from nothing; the indicator waits
+  // for them so it lands on the final spot.
+  const fresh = shownRooms && !wasHidden ? rooms.filter((r) => !shownRooms.has(r.id)) : [];
+  shownRooms = new Set(rooms.map((r) => r.id));
+  for (const r of fresh) {
+    const b = $(`.room-tab[data-room="${CSS.escape(r.id)}"]`, box);
+    anim(b, [{ maxWidth: "0px", paddingLeft: "0px", paddingRight: "0px", opacity: 0 }, { maxWidth: `${b.offsetWidth}px`, opacity: 1 }],
+      { duration: 320, easing: "cubic-bezier(.2,.9,.25,1)" });
+  }
+  // Looked up again when it runs: the tabs may have been redrawn meanwhile.
+  const place = () => { const a = $(".room-tab.active", box); if (a) slideIndicator(ind, box, a, !wasHidden, false); };
+  if (fresh.length && !reduceMotion()) setTimeout(place, 320); else place();
+}
+
 function renderHome() {
-  const devs = cfg.devices;
-  $("#home-empty").hidden = devs.length > 0;
-  $("#banner").hidden = devs.length === 0;
-  $("#plug-grid").hidden = devs.length === 0;
-  $("#home-actions").hidden = devs.length === 0 || editMode;
+  const all = cfg.devices;
+  const room = openRoom();
+  const { groups, devices: devs } = tabItems();
+  const covered = tabDevices();
+  const emptyRoom = !!room && !groups.length && !devs.length;
+  renderRoomTabs();
+  $("#home-empty").hidden = all.length > 0;
+  // An empty room shows a hint, except in edit mode, where the + square is.
+  $("#plug-grid").hidden = all.length === 0 || (emptyRoom && !editMode);
+  $("#room-empty").hidden = !emptyRoom || editMode;
+  $("#home-actions").hidden = editMode;
   $("#edit-hint").hidden = !editMode;
+  $("#edit-hint").textContent = room
+    ? "Tap a tile to edit it, − to take it out of this room, + to add more. Drag the grip to change the order here. Tap this room's tab again to rename or remove it."
+    : "Tap a tile to edit or remove it. Drag the grip in its corner to change the order.";
   $("#plug-grid").classList.toggle("editing", editMode);
 
   // Not while a tile is being dragged: that would throw away the tile under
   // the finger. The drop renders everything again.
-  if (!dragging) $("#plug-grid").innerHTML = (cfg.groups || []).map(groupTile).join("") + devs.map((d, i) => {
+  const before = shownTiles;
+  const addTile = room && editMode
+    ? `<button type="button" class="add-tile" id="room-add-tile" title="Add devices and groups to this room">${PLUS_SVG}<span>Add to room</span></button>`
+    : "";
+  if (!dragging) $("#plug-grid").innerHTML = groups.map(groupTile).join("") + devs.map((d) => {
     const st = status[d.id];
     const isBusy = busy.has(d.id);
     const on = st?.on === true;
@@ -774,7 +936,7 @@ function renderHome() {
     // Edit mode: the drag handle instead of the power button, and what's still missing.
     const missing = !d.protocol ? ["a protocol"] : [d.protocol === "tuya" && !d.key && "local key", !d.ip && "IP address"].filter(Boolean);
     const corner = editMode
-      ? gripButton(label(d))
+      ? editCorner(d.id, label(d))
       : `<button class="power ${on ? "on" : ""}" data-id="${esc(d.id)}" ${isBusy ? "disabled" : ""}
            title="${on ? "Turn off" : "Turn on"}">${isBusy ? '<span class="spin"></span>' : POWER_SVG}</button>`;
     const below = editMode
@@ -793,28 +955,31 @@ function renderHome() {
           ${below}
         </div>
       </div>`;
-  }).join("");
+  }).join("") + addTile;
 
-  // Summary
-  const known = devs.filter((d) => status[d.id]);
-  const online = known.filter((d) => status[d.id].online).length;
-  const onCount = known.filter((d) => status[d.id].on === true).length;
-  const watts = known.reduce((sum, d) => sum + (status[d.id].on && status[d.id].power ? status[d.id].power : 0), 0);
-  const hasPower = known.some((d) => status[d.id].power != null);
-
-  const pill = $("#online-pill");
-  pill.classList.remove("ok", "warn", "bad");
-  if (!devs.length) pill.lastElementChild.textContent = "No devices";
-  else if (!known.length) pill.lastElementChild.textContent = "Checking…";
-  else {
-    pill.lastElementChild.textContent = online === devs.length ? "Online" : `${online} of ${devs.length} online`;
-    pill.classList.add(online === devs.length ? "ok" : online ? "warn" : "bad");
+  // Tiles that weren't on this tab last time (just added, or added to this
+  // room) pop in. Not on the first draw or right after switching tabs.
+  if (!dragging) {
+    const ids = $$("#plug-grid .plug").map((el) => tileKind(el) + ":" + tileId(el));
+    const key = (room?.id || "") + "|";
+    if (before && before.key === key) popIn($$("#plug-grid .plug").filter((_, i) => !before.ids.has(ids[i])), 0.6, 40);
+    shownTiles = { key, ids: new Set(ids) };
   }
 
-  $("#st-on").textContent = known.length ? `${onCount}/${devs.length}` : "—";
-  $("#st-power").textContent = hasPower ? `${watts.toFixed(1)} W` : "—";
-  $("#st-refresh").textContent = ago(lastRefresh);
-  ["#btn-all-on", "#btn-all-off", "#btn-refresh", "#btn-edit"].forEach((s) => ($(s).disabled = !devs.length));
+  // The online pill is about every device; All off / All on about the open tab.
+  const allKnown = all.filter((d) => status[d.id]);
+  const online = allKnown.filter((d) => status[d.id].online).length;
+  const pill = $("#online-pill");
+  pill.classList.remove("ok", "warn", "bad");
+  if (!all.length) pill.lastElementChild.textContent = "No devices";
+  else if (!allKnown.length) pill.lastElementChild.textContent = "Checking…";
+  else {
+    pill.lastElementChild.textContent = online === all.length ? "Online" : `${online} of ${all.length} online`;
+    pill.classList.add(online === all.length ? "ok" : online ? "warn" : "bad");
+  }
+
+  ["#btn-refresh", "#btn-edit"].forEach((s) => ($(s).disabled = !all.length));
+  ["#btn-all-on", "#btn-all-off"].forEach((s) => ($(s).disabled = !covered.length));
 }
 
 async function refreshOne(id) {
@@ -902,12 +1067,17 @@ async function setPower(id, on) {
   }
 }
 
+// All off / All on in the banner: the open tab's devices only.
 async function setAll(on) {
+  const room = openRoom();
+  const devs = tabDevices();
+  if (!devs.length) return;
   if (!on && cfg.settings.confirm_all_off) {
-    if (!(await confirmBox("Turn everything off?", `This switches off all ${cfg.devices.length} device(s).`, "Turn off"))) return;
+    const text = room ? `This switches off the ${devs.length} device(s) in ${room.name}.` : `This switches off all ${devs.length} device(s).`;
+    if (!(await confirmBox(room ? "Turn this room off?" : "Turn everything off?", text, "Turn off"))) return;
   }
-  log("INFO", `All ${on ? "on" : "off"}: ${cfg.devices.length} device(s)`);
-  await Promise.all(cfg.devices.map((d) => setPower(d.id, on)));
+  log("INFO", `All ${on ? "on" : "off"}: ${devs.length} device(s)${room ? ` in ${room.name}` : ""}`);
+  await Promise.all(devs.map((d) => setPower(d.id, on)));
   lastRefresh = new Date();
   renderHome();
 }
@@ -1291,12 +1461,23 @@ function wireLightPanel() {
 /* ================================================================ devices
    Managed from Home: the ＋ sheet (scan / add manually) and the editor pop-up. */
 
-function openAddSheet() {
-  $("#add-modal").hidden = false;
+// Closes a pop-up at once, without the morph (when another opens instead).
+function closeNow(modal) {
+  stopMorph(modal);
+  modal._morphSel = null;
+  modal.hidden = true;
+  setMorphHidden(null);
 }
 
-function closeAddSheet() {
-  $("#add-modal").hidden = true;
+// The Add sheet grows out of the + it was opened from.
+function openAddSheet(from = "#btn-add-sheet") {
+  morphOpen($("#add-modal"), from);
+}
+
+// `animate`: Close / a click outside shrink it back into the +; opening an
+// editor from it just swaps it out.
+function closeAddSheet(animate = false) {
+  if (animate) morphClose($("#add-modal")); else if (!$("#add-modal").hidden) closeNow($("#add-modal"));
   $("#scan-results").hidden = true;
   $("#scan-results").innerHTML = "";
   lastFound = [];
@@ -1319,7 +1500,7 @@ function openEditor(id) {
   f.key.type = "password";
   $("#editor-title").textContent = id ? "Edit device" : "New device";
   $("#ed-remove").hidden = !id;
-  $("#editor-modal").hidden = false;
+  morphOpen($("#editor-modal"), id && editMode ? `#plug-grid [data-tile="${CSS.escape(id)}"]` : null);
   (id ? f.name : f.id).focus();
 }
 
@@ -1347,7 +1528,7 @@ async function kasaLookup() {
 
 function closeEditor() {
   editingId = null;
-  $("#editor-modal").hidden = true;
+  morphClose($("#editor-modal"));
 }
 
 async function saveEditor(ev) {
@@ -1404,13 +1585,13 @@ function openGroupEditor(gid) {
     </label>`).join("");
   $("#group-title").textContent = gid ? "Edit group" : "New group";
   $("#gr-remove").hidden = !gid;
-  $("#group-modal").hidden = false;
+  morphOpen($("#group-modal"), gid && editMode ? `#plug-grid [data-group="${CSS.escape(gid)}"]` : null);
   f.name.focus();
 }
 
 function closeGroupEditor() {
   editingGroup = null;
-  $("#group-modal").hidden = true;
+  morphClose($("#group-modal"));
 }
 
 async function saveGroupEditor(ev) {
@@ -1437,6 +1618,154 @@ async function removeGroupEditing() {
   if (!(await confirmBox("Remove group?", `"${g.name}" will be removed. Its devices stay.`, "Remove"))) return;
   cfg = await invoke("remove_group", { id: g.id });
   closeGroupEditor();
+  renderAll();
+}
+
+/* ---------------------------------------------------- swipe between tabs
+   On a touch screen, a sideways swipe anywhere on Home switches to the next
+   (swipe left) or previous (swipe right) tab, with the same animation as
+   tapping it. Off in edit mode (the grips need the finger), and not on the
+   tab row itself, which scrolls sideways on its own. It counts when the
+   finger went clearly sideways: 60 px, or a quick 30 px flick, and at least
+   twice as far across as up or down, so scrolling the page never flips a
+   tab. Swipes starting at the screen's edge are left to Android's back
+   gesture. Past the first or last tab the tiles just nudge. */
+
+function wireTabSwipe() {
+  const EDGE = 24, FAR = 60, FLICK = 30, FLICK_MS = 250;
+  let start = null;
+  const page = $("#page-home");
+  page.addEventListener("touchstart", (e) => {
+    const t = e.touches[0];
+    start = null;
+    if (e.touches.length !== 1 || editMode || dragging || !(cfg.rooms || []).length) return;
+    if (e.target.closest(".room-tabs")) return;
+    if (t.clientX < EDGE || t.clientX > innerWidth - EDGE) return;
+    start = { x: t.clientX, y: t.clientY, at: Date.now() };
+  }, { passive: true });
+  page.addEventListener("touchmove", (e) => { if (e.touches.length !== 1) start = null; }, { passive: true });
+  page.addEventListener("touchcancel", () => (start = null), { passive: true });
+  page.addEventListener("touchend", (e) => {
+    if (!start || editMode) return;
+    const t = e.changedTouches[0];
+    const dx = t.clientX - start.x, dy = t.clientY - start.y;
+    const quick = Date.now() - start.at < FLICK_MS;
+    start = null;
+    if (Math.abs(dx) < (quick ? FLICK : FAR) || Math.abs(dx) < 2 * Math.abs(dy)) return;
+    const tabs = ["", ...(cfg.rooms || []).map((r) => r.id)];
+    const i = tabs.indexOf(openRoom()?.id || "") + (dx < 0 ? 1 : -1);
+    if (i < 0 || i >= tabs.length) {
+      const n = dx < 0 ? -14 : 14;
+      anim($("#plug-grid"), [{ transform: "none" }, { transform: `translateX(${n}px)` }, { transform: "none" }],
+        { duration: 300, easing: "ease-out" });
+      return;
+    }
+    log("DEBUG", `Swiped to tab ${i + 1} of ${tabs.length}`);
+    setHomeTab(tabs[i]);
+  }, { passive: true });
+}
+
+/* ---------------------------------------------------- room editor
+   Opened from the Add sheet (New room) or, in edit mode, by tapping a
+   room's tab. Lists groups, then devices; ones already in another room say
+   so, and picking them moves them here. */
+
+let editingRoom = null;      // room ID in the room editor, "" = new, null = closed
+
+// `addOnly`: the + square on a room's tab. Lists only what isn't in the
+// room yet, without the name; Save adds the picked ones at the end.
+let roomAddOnly = false;
+
+function openRoomEditor(rid, addOnly = false) {
+  closeAddSheet();
+  editingRoom = rid || "";
+  roomAddOnly = addOnly && !!rid;
+  const r = roomById(rid) || { name: "", members: [] };
+  const f = $("#room-form");
+  f.name.value = r.name;
+  $("#room-name-field").hidden = roomAddOnly;
+  $("#room-members-label").textContent = roomAddOnly ? "Pick what to add" : "In this room";
+  const where = (id) => (cfg.rooms || []).find((x) => x.id !== r.id && x.members.includes(id));
+  const row = (id, name, kind) => {
+    const other = where(id);
+    return `
+    <label class="check member">
+      <input type="checkbox" value="${esc(id)}" ${r.members.includes(id) ? "checked" : ""}><span></span>
+      <div class="m-name">${esc(name)}</div><small>${kind}${other ? ` · in ${esc(other.name)}` : ""}</small>
+    </label>`;
+  };
+  const offer = (id) => !roomAddOnly || !r.members.includes(id);
+  $("#room-members").innerHTML =
+    (cfg.groups || []).filter((g) => offer(g.id)).map((g) => row(g.id, g.name, "Group")).join("") +
+    cfg.devices.filter((d) => offer(d.id)).map((d) => row(d.id, label(d), status[d.id]?.light ? "Light" : "Device")).join("") ||
+    `<p class="muted">Everything is already in this room.</p>`;
+  $("#room-title").textContent = roomAddOnly ? `Add to ${r.name}` : rid ? "Edit room" : "New room";
+  $("#rm-remove").hidden = !rid || roomAddOnly;
+  // Out of the + square ("add to room"), the room's tab, or in place.
+  morphOpen($("#room-modal"), roomAddOnly ? "#room-add-tile" : rid ? "#room-tabs .room-tab.active" : null);
+  if (!roomAddOnly) f.name.focus();
+}
+
+// − on a tile in a room's tab: out of the room, nothing else changes. The
+// tile shrinks away first, then the rest close the gap.
+async function takeOutOfRoom(id) {
+  const r = openRoom();
+  if (!r) return;
+  const tile = $$("#plug-grid .plug").find((el) => tileId(el) === id);
+  const out = anim(tile, [{ opacity: 1, transform: "none" }, { opacity: 0, transform: "scale(.7)" }],
+    { duration: 200, easing: "ease-in", fill: "forwards" });
+  if (out) await out.finished;
+  const what = groupById(id)?.name || label(cfg.devices.find((d) => d.id === id) || { id });
+  log("INFO", `Took ${what} out of ${r.name}`);
+  try {
+    cfg = await invoke("save_room", { room: { ...r, members: r.members.filter((m) => m !== id) } });
+  } catch (e) {
+    toast(errText(e), true);
+  }
+  animateTileReorder(() => renderHome());
+}
+
+function closeRoomEditor() {
+  editingRoom = null;
+  morphClose($("#room-modal"));
+}
+
+async function saveRoomEditor(ev) {
+  ev.preventDefault();
+  const f = $("#room-form");
+  const old = roomById(editingRoom);
+  const picked = $$("#room-members input:checked").map((c) => c.value);
+  // Add only: what's there stays, the picked ones come after it.
+  if (roomAddOnly) picked.unshift(...(old?.members || []));
+  // Keep the room's own order for what stays; newly picked items go at the end.
+  const members = [...(old?.members || []).filter((id) => picked.includes(id)), ...picked.filter((id) => !old?.members.includes(id))];
+  const room = { id: editingRoom || "", name: f.name.value, members };
+  try {
+    const before = new Set((cfg.rooms || []).map((r) => r.id));
+    cfg = await invoke("save_room", { room });
+    closeRoomEditor();
+    // A new room opens straight away.
+    const made = (cfg.rooms || []).find((r) => !before.has(r.id));
+    if (made) setHomeTab(made.id);
+    renderAll();
+    toast("Room saved");
+  } catch (e) {
+    toast(errText(e), true);
+  }
+}
+
+async function removeRoomEditing() {
+  const r = roomById(editingRoom);
+  if (!r) return;
+  if (!(await confirmBox("Remove room?", `"${r.name}" will be removed. Its devices and groups stay on the Home tab.`, "Remove"))) return;
+  try {
+    cfg = await invoke("remove_room", { id: r.id });
+  } catch (e) {
+    toast(errText(e), true);
+    return;
+  }
+  closeRoomEditor();
+  if (homeTab === r.id) setHomeTab("");
   renderAll();
 }
 
@@ -1725,9 +2054,11 @@ async function importCode(code) {
   try { p = await invoke("preview_share", { code }); }
   catch (e) { toast(errText(e), true); return; }
   const groups = (p.groups_added || 0) + (p.groups_updated || 0);
-  if (!p.added && !p.updated && !groups) { toast("Already up to date: every device in the code is here"); return; }
+  const rooms = (p.rooms_added || 0) + (p.rooms_updated || 0);
+  if (!p.added && !p.updated && !groups && !rooms) { toast("Already up to date: every device in the code is here"); return; }
   const parts = [p.added && `add ${p.added} new device${p.added === 1 ? "" : "s"}`, p.updated && `update ${p.updated}`,
-    groups && `bring over ${groups} group${groups === 1 ? "" : "s"}`].filter(Boolean);
+    groups && `bring over ${groups} group${groups === 1 ? "" : "s"}`,
+    rooms && `${rooms} room${rooms === 1 ? "" : "s"}`].filter(Boolean);
   if (!(await confirmBox("Import devices?", `This will ${parts.join(" and ")}. No devices are removed.`, "Import"))) return;
   try {
     const r = await invoke("import_share", { code });
@@ -1735,7 +2066,8 @@ async function importCode(code) {
     $("#share-input").value = "";
     renderAll();
     const gr = (r.result.groups_added || 0) + (r.result.groups_updated || 0);
-    toast(`Imported: ${r.result.added} new, ${r.result.updated} updated${gr ? `, ${gr} group${gr === 1 ? "" : "s"}` : ""}`);
+    const rm = (r.result.rooms_added || 0) + (r.result.rooms_updated || 0);
+    toast(`Imported: ${r.result.added} new, ${r.result.updated} updated${gr ? `, ${gr} group${gr === 1 ? "" : "s"}` : ""}${rm ? `, ${rm} room${rm === 1 ? "" : "s"}` : ""}`);
     refreshAll();
   } catch (e) {
     toast(errText(e), true);
@@ -1794,6 +2126,7 @@ function renderSettings() {
   $("#set-scan-interval").value = String(s.auto_scan_interval ?? 0);
   $("#set-verbose").checked = !!s.verbose_logging; // Debug → Console
   $("#set-scanfail").checked = !!s.scan_on_failure;
+  $("#set-prerelease").checked = !!s.update_prerelease;
   // Tray options: Windows and Linux only. Start minimized only applies to a
   // launch at login, and both it and close-to-tray need a tray icon.
   const desktop = ["windows", "linux"].includes(info.platform);
@@ -1975,18 +2308,45 @@ async function copyDebugReport() {
 /* ================================================================ about */
 
 /* ================================================================ updates
-   Like Stream247: "Pre-releases" picks the channel (unchecked = releases only,
-   checked = pre-releases only) and the dropdown lists that channel. Any
-   version can be installed: update, reinstall or downgrade. */
+   Settings → "Pre-release updates" picks the channel (off = releases only,
+   on = pre-releases only). About has one button for it all, and no version
+   picker (old versions can be buggy). It only ever targets the newest
+   version of the channel:
+                        desktop             Android
+     newest > running   Update              Update
+     newest = running   Check for updates   Check for updates
+     newest < running   Downgrade           Check for updates
+   newest < running means the running build isn't in the channel (a dev
+   build, or the other channel). Android refuses to downgrade without an
+   uninstall. There's no reinstall: like most apps, being on the latest
+   version just means there's nothing to do.
+   Nothing installs on its own; the user always presses Install. */
 
 let updInfo = null;         // last check_updates result
 let installing = false;
 
 const PLATFORM_NAMES = { linux: "Linux", windows: "Windows", android: "Android", macos: "macOS" };
 const platformName = () => PLATFORM_NAMES[info.platform] || info.platform || "this platform";
-const selectedRelease = () => updInfo?.releases.find((r) => r.version === $("#upd-version").value);
+// The release the button would install, or null when there's nothing to do
+// (see the table above).
+function installTarget() {
+  const u = updInfo;
+  if (!u?.releases.length) return null;
+  if (u.newer) return u.releases[0];
+  return u.ahead && info.platform !== "android" ? u.releases[0] : null;
+}
 
-async function checkUpdates(quiet) {
+// Why the target can't be installed here ("" if it can).
+function installBlocked(r) {
+  if (!r) return "";
+  if (!updInfo.can_install) return updInfo.install_note;
+  if (!r.asset_url) return `${r.version} has no download for ${platformName()}.`;
+  return "";
+}
+
+// `prompt`: on launch, show the update dialog (promptUpdate) instead of the
+// "is available" toast when there's an update that can be installed here.
+async function checkUpdates(quiet, prompt = false) {
   const pill = $("#update-pill");
   const prerelease = !!cfg.settings.update_prerelease;
   const channel = prerelease ? "pre-releases" : "releases";
@@ -2000,8 +2360,9 @@ async function checkUpdates(quiet) {
       ? `Update available · ${u.newest}`
       : u.ahead ? `Newer than all ${channel} · v${u.current}` : `Up to date · v${u.current}`;
     $("#about-checked").textContent = `Today, ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
-    renderUpdates(u.newer ? u.newest : null);
-    if (u.newer) toast(`TheTimeVortex SmartHome ${u.newest} is available. See About.`);
+    renderUpdateButton();
+    // On launch, a skipped version gets neither the dialog nor the toast.
+    if (u.newer && !(prompt && (promptUpdate() || u.newest === cfg.settings.update_skipped))) toast(`TheTimeVortex SmartHome ${u.newest} is available. See About.`);
     else if (!quiet) {
       toast(!u.releases.length ? `No ${channel} published yet`
         : u.ahead ? `You're on a newer version than all ${channel}` : "You're on the latest version");
@@ -2009,22 +2370,6 @@ async function checkUpdates(quiet) {
   } catch (e) {
     if (!quiet) toast(errText(e), true);
   }
-}
-
-// `pick`: version to select (e.g. the newest when an update is available).
-function renderUpdates(pick) {
-  const sel = $("#upd-version");
-  const u = updInfo;
-  const prev = pick || sel.value;
-  if (!u) sel.innerHTML = `<option value="">Press "Check for updates"</option>`;
-  else if (!u.releases.length) sel.innerHTML = `<option value="">No ${u.prerelease ? "pre-releases" : "releases"} yet</option>`;
-  else {
-    sel.innerHTML = u.releases.map((r, i) =>
-      `<option value="${esc(r.version)}">${esc(r.version)}${i === 0 ? " · newest" : ""}${r.relation === "same" ? " · installed" : ""}</option>`).join("");
-    if (u.releases.some((r) => r.version === prev)) sel.value = prev;
-  }
-  sel.disabled = installing || !u?.releases.length;
-  renderInstallButton();
 }
 
 /* ---------------------------------------------------- release notes
@@ -2074,11 +2419,12 @@ function renderNotes(md) {
   return out.join("");
 }
 
-// Shows the notes of the version picked in the dropdown. Checks for updates
-// first if that hasn't happened yet, so there is something to show.
+// Shows the notes of what Install would install, else of the running
+// version, else of the newest. Checks for updates first if that hasn't
+// happened yet, so there is something to show.
 async function openReleaseNotes() {
   if (!updInfo) await withSpinner($("#btn-releases"), () => checkUpdates(true));
-  const r = selectedRelease() || updInfo?.releases[0];
+  const r = installTarget() || updInfo?.releases.find((x) => x.relation === "same") || updInfo?.releases[0];
   if (!r) { toast(updInfo ? "No releases to show notes for" : "Couldn't load the release notes", !updInfo); return; }
   $("#notes-title").textContent = r.name && r.name !== r.version ? `${r.name}` : `Version ${r.version}`;
   const date = r.date ? new Date(r.date).toLocaleDateString([], { year: "numeric", month: "long", day: "numeric" }) : "";
@@ -2093,17 +2439,72 @@ async function openReleaseNotes() {
 
 const closeReleaseNotes = () => morphClose($("#notes-modal"));
 
-function renderInstallButton() {
+/* ---------------------------------------------------- update dialog
+   On launch only. Shows the new version's notes with Skip and Update.
+   Only for a real update (not a downgrade) that can be installed here.
+   Skip remembers that version (settings.update_skipped), so later launches
+   don't ask about it again; the next newer version does. Update counts as
+   the confirmation, so installUpdate doesn't ask a second time. */
+
+// Returns true if the dialog was shown.
+function promptUpdate() {
+  const r = installTarget();
+  if (!r || r.relation !== "newer" || installBlocked(r)) return false;
+  if (r.version === cfg.settings.update_skipped) {
+    log("INFO", `Update dialog: not shown, ${r.version} was skipped`);
+    return false;
+  }
+  fillUpdateDialog(r);
+  log("INFO", `Update dialog: ${r.version} is available (running ${info.version})`);
+  morphOpen($("#update-modal"), null);
+  return true;
+}
+
+function fillUpdateDialog(r) {
+  const date = r.date ? new Date(r.date).toLocaleDateString([], { year: "numeric", month: "long", day: "numeric" }) : "";
+  $("#upd-modal-title").textContent = `Update to ${r.version}?`;
+  $("#upd-modal-meta").textContent = [r.name && r.name !== r.version ? r.name : "", date, `you have v${info.version}`].filter(Boolean).join(" · ");
+  $("#upd-modal-body").innerHTML = r.body ? renderNotes(r.body) : `<p class="notes-empty">This release has no notes.</p>`;
+  $("#upd-modal-body").scrollTop = 0;
+  $("#upd-modal-after").textContent = `Downloads ${r.asset_name} from GitHub. ` + (info.platform === "android"
+    ? "Android will ask you to confirm the install."
+    : "The app restarts when it's done.");
+}
+
+function closeUpdatePrompt(update) {
+  const r = installTarget();
+  log("INFO", `Update dialog: ${update ? "Update" : "Skip"}${r ? ` (${r.version})` : ""}`);
+  morphClose($("#update-modal"));
+  if (!update) {
+    if (r) saveSettings({ update_skipped: r.version });
+    return;
+  }
+  showPage("about"); // the download progress is shown there
+  installUpdate(true);
+}
+
+// "Update" / "Downgrade" when there's something installable, otherwise
+// "Check for updates". If the update can't be installed here (e.g. not
+// running from an AppImage) the button stays on "Check" and the note says why.
+function renderUpdateButton() {
   if (installing) return; // the button is showing a spinner
-  const r = selectedRelease();
-  const b = $("#btn-install");
-  b.textContent = !r ? "Install" : r.relation === "same" ? "Reinstall" : r.relation === "older" ? "Downgrade" : "Install update";
-  let why = "";
-  if (updInfo && !updInfo.can_install) why = updInfo.install_note;
-  else if (r && !r.asset_url) why = `${r.version} has no download for ${platformName()}.`;
-  b.disabled = !r || !!why;
+  const r = installTarget();
+  const why = installBlocked(r);
+  const b = $("#btn-updates");
+  const mode = !r || why ? "check" : r.relation === "older" ? "downgrade" : "update";
+  b.textContent = { check: "Check for updates", update: "Update", downgrade: "Downgrade" }[mode];
+  b.classList.toggle("primary", mode !== "check");
+  b.classList.toggle("secondary", mode === "check");
+  b.dataset.mode = mode;
   $("#upd-note").textContent = why;
   $("#upd-note").hidden = !why;
+}
+
+// Checks with a spinner on the button, then puts the right label back
+// (withSpinner restores the label it started with).
+async function checkWithSpinner(quiet = false) {
+  await withSpinner($("#btn-updates"), () => checkUpdates(quiet));
+  renderUpdateButton();
 }
 
 function showProgress(done, total) {
@@ -2116,21 +2517,21 @@ function showProgress(done, total) {
     : done ? `Downloading… ${mb(done)} MB` : "Starting download…";
 }
 
-async function installSelected() {
-  const r = selectedRelease();
-  if (!r || installing) return;
-  const verb = r.relation === "same" ? "Reinstall" : r.relation === "older" ? "Downgrade to" : "Install";
+// `confirmed`: already confirmed in the update dialog, don't ask again.
+async function installUpdate(confirmed = false) {
+  const r = installTarget();
+  if (!r || installing || installBlocked(r)) return;
+  const verb = r.relation === "older" ? "Downgrade to" : "Update to";
   const after = info.platform === "android"
     ? "Android will ask you to confirm the install."
     : "The app restarts when it's done.";
-  if (!(await confirmBox(`${verb} ${r.version}?`, `Downloads ${r.asset_name} from GitHub. ${after}`, verb.split(" ")[0]))) return;
+  if (!confirmed && !(await confirmBox(`${verb} ${r.version}?`, `Downloads ${r.asset_name} from GitHub. ${after}`, verb.split(" ")[0]))) return;
 
   installing = true;
-  const btn = $("#btn-install");
+  const btn = $("#btn-updates");
   btn.disabled = true;
   btn.innerHTML = `<span class="spin"></span>Installing`;
-  $("#upd-version").disabled = true;
-  $("#upd-pre").disabled = true;
+  $("#set-prerelease").disabled = true;
   showProgress(0, 0);
   try {
     // Desktop: the app restarts and this never returns. Android: returns
@@ -2140,9 +2541,10 @@ async function installSelected() {
     toast(errText(e), true);
   } finally {
     installing = false;
-    $("#upd-pre").disabled = false;
+    btn.disabled = false;
+    $("#set-prerelease").disabled = false;
     $("#upd-progress").hidden = true;
-    renderUpdates();
+    renderUpdateButton();
   }
 }
 
@@ -2151,7 +2553,6 @@ function renderAbout() {
   const pill = $("#update-pill");
   if (!pill.classList.contains("ok") && !pill.classList.contains("warn")) pill.lastElementChild.textContent = `v${info.version}`;
   $("#about-platform").textContent = info.platform ? platformName() : "—";
-  $("#upd-pre").checked = !!cfg.settings.update_prerelease;
   $("#im-scan").hidden = !isMobile();
 }
 
@@ -2387,6 +2788,9 @@ function wire() {
   wireTileDrag();
   $("#plug-grid").addEventListener("click", async (e) => {
     if (editMode) {
+      const un = e.target.closest("[data-unroom]");
+      if (un) return takeOutOfRoom(un.dataset.unroom);
+      if (e.target.closest("#room-add-tile")) return openRoomEditor(openRoom()?.id, true);
       if (e.target.closest(".drag-handle")) return; // dragging, not editing
       const gt = e.target.closest("[data-group]");
       if (gt) return openGroupEditor(gt.dataset.group);
@@ -2411,7 +2815,16 @@ function wire() {
     if (tile && status[tile.dataset.tile]?.light) openLight(tile.dataset.tile);
   });
   $("#btn-edit").onclick = () => setEditMode(!editMode);
-  $("#btn-refresh").onclick = (e) => withSpinner(e.currentTarget, refreshAll);
+  wireTabSwipe();
+  // Room tabs: switch tab; in edit mode a room's tab opens its editor.
+  $("#room-tabs").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-tab]");
+    if (!b) return;
+    // Edit mode: the open room's tab, tapped again, opens its editor.
+    if (editMode && b.dataset.room && b.dataset.room === openRoom()?.id) return openRoomEditor(b.dataset.room);
+    setHomeTab(b.dataset.tab);
+  });
+  $("#btn-refresh").onclick = (e) => spinWhile(e.currentTarget, refreshAll);
   $("#btn-add-sheet").onclick = openAddSheet;
   $("#btn-empty-add").onclick = openAddSheet;
   $("#btn-all-on").onclick = () => setAll(true);
@@ -2421,13 +2834,17 @@ function wire() {
 
   // Add devices sheet and editor
   $("#add-close").onclick = closeAddSheet;
-  $("#add-modal").addEventListener("click", (e) => { if (e.target.id === "add-modal" && !scanning) closeAddSheet(); });
+  $("#add-modal").addEventListener("click", (e) => { if (e.target.id === "add-modal" && !scanning) closeAddSheet(true); });
   $("#btn-add").onclick = () => openEditor("");
   $("#ed-cancel").onclick = closeEditor;
   $("#editor").protocol.onchange = showProtocolFields;
   $("#btn-kasa-lookup").onclick = kasaLookup;
   $("#ed-remove").onclick = removeEditing;
   $("#btn-new-group").onclick = () => openGroupEditor("");
+  $("#btn-new-room").onclick = () => openRoomEditor("");
+  $("#rm-cancel").onclick = closeRoomEditor;
+  $("#rm-remove").onclick = removeRoomEditing;
+  $("#room-form").addEventListener("submit", saveRoomEditor);
   $("#gr-cancel").onclick = closeGroupEditor;
   $("#gr-remove").onclick = removeGroupEditing;
   $("#group-form").addEventListener("submit", saveGroupEditor);
@@ -2515,25 +2932,25 @@ function wire() {
   $("#btn-releases").onclick = openReleaseNotes;
   $("#notes-close").onclick = closeReleaseNotes;
   $("#notes-modal").addEventListener("click", (e) => { if (e.target.id === "notes-modal") closeReleaseNotes(); });
-  $("#btn-updates").onclick = (e) => withSpinner(e.currentTarget, () => checkUpdates(false));
-  $("#btn-install").onclick = installSelected;
-  $("#upd-version").onchange = renderInstallButton;
-  $("#upd-pre").onchange = async (e) => {
+  $("#upd-modal-skip").onclick = () => closeUpdatePrompt(false);
+  $("#upd-modal-update").onclick = () => closeUpdatePrompt(true);
+  $("#update-modal").addEventListener("click", (e) => { if (e.target.id === "update-modal") closeUpdatePrompt(false); });
+  $("#btn-updates").onclick = (e) => (e.currentTarget.dataset.mode === "check" ? checkWithSpinner() : installUpdate());
+  $("#set-prerelease").onchange = async (e) => {
     await saveSettings({ update_prerelease: e.target.checked });
-    updInfo = null; // the list belongs to the other channel now
-    renderUpdates();
-    await withSpinner($("#btn-updates"), () => checkUpdates(false));
+    updInfo = null; // the result belongs to the other channel now
+    renderUpdateButton();
+    await checkWithSpinner();
   };
   // Tray menu → "Check for updates": the window is already shown by then.
   if (TAURI?.event) TAURI.event.listen("tray-check-updates", () => {
     log("DEBUG", "Tray asked for an update check");
     showPage("about");
-    withSpinner($("#btn-updates"), () => checkUpdates(false));
+    checkWithSpinner();
   });
   if (TAURI?.event) TAURI.event.listen("update-progress", (e) => { if (installing) showProgress(e.payload.done, e.payload.total); });
 
-  // Keep "Last refresh" ticking; refresh when the app comes back to the foreground.
-  setInterval(() => ($("#st-refresh").textContent = ago(lastRefresh)), 15000);
+  // Refresh when the app comes back to the foreground (if auto refresh is due).
   document.addEventListener("visibilitychange", () => {
     const secs = Number(cfg.settings.refresh_interval) || 0;
     if (!document.hidden && secs && lastRefresh && Date.now() - lastRefresh > secs * 1000) refreshAll();
@@ -2555,9 +2972,9 @@ async function init() {
   renderAll();
   scheduleRefresh();
   scheduleScan();
-  renderUpdates();
+  renderUpdateButton();
   if (cfg.settings.refresh_on_launch) refreshAll();
-  checkUpdates(true); // always on launch (quiet unless there is one)
+  checkUpdates(true, true); // always on launch (quiet unless there is one, then the update dialog)
   // Verbose belongs to the Debug tab: off if the tab isn't unlocked here.
   if (cfg.settings.verbose_logging && !debugUnlocked()) saveSettings({ verbose_logging: false });
   else logClientInfo();
@@ -2582,7 +2999,8 @@ function demoInvoke(cmd, args = {}) {
       groups: [
         { id: "g1a2b3c4d", name: "Bedroom", members: ["8012A1B2C3D4E5F60718293A4B5C6D7E8F901A2B", "8012B3C4D5E6F708192A3B4C5D6E7F8091A2B3C4"] },
       ],
-      settings: { theme: "amethyst", refresh_interval: 30, refresh_on_launch: true, confirm_all_off: true, start_with_system: false, start_minimized: false, close_to_tray: false, update_prerelease: false, auto_scan_interval: 0, scan_on_failure: true, cloud_region: "us", cloud_access_id: "", verbose_logging: false },
+      rooms: [],
+      settings: { theme: "amethyst", refresh_interval: 30, refresh_on_launch: true, confirm_all_off: true, start_with_system: false, start_minimized: false, close_to_tray: false, update_prerelease: false, update_skipped: "", auto_scan_interval: 0, scan_on_failure: true, cloud_region: "us", cloud_access_id: "", verbose_logging: false },
     },
     on: { eb1a2b3c4d5e6f7a8b9c0d: true, eb9f8e7d6c5b4a3f2e1d0c: false },
     logs: [
@@ -2593,6 +3011,11 @@ function demoInvoke(cmd, args = {}) {
   });
   const clone = (x) => JSON.parse(JSON.stringify(x));
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  // Like Config::tidy_rooms: drop members whose device or group is gone.
+  const demoTidyRooms = () => {
+    const known = (m) => D.cfg.devices.some((d) => d.id === m) || D.cfg.groups.some((g) => g.id === m);
+    D.cfg.rooms.forEach((r) => (r.members = r.members.filter(known)));
+  };
   const st = (id) => {
     const d = D.cfg.devices.find((x) => x.id === id);
     if (d?.protocol === "kasa") {
@@ -2658,6 +3081,7 @@ function demoInvoke(cmd, args = {}) {
       D.cfg.devices = D.cfg.devices.filter((x) => x.id !== args.id);
       D.cfg.groups.forEach((g) => (g.members = g.members.filter((m) => m !== args.id)));
       D.cfg.groups = D.cfg.groups.filter((g) => g.members.length);
+      demoTidyRooms();
       return Promise.resolve(clone(D.cfg));
     case "save_group": {
       const g = { ...args.group, name: args.group.name.trim() };
@@ -2669,7 +3093,25 @@ function demoInvoke(cmd, args = {}) {
       if (i >= 0) D.cfg.groups[i] = g; else D.cfg.groups.push(g);
       return Promise.resolve(clone(D.cfg));
     }
-    case "remove_group": D.cfg.groups = D.cfg.groups.filter((g) => g.id !== args.id); return Promise.resolve(clone(D.cfg));
+    case "remove_group": D.cfg.groups = D.cfg.groups.filter((g) => g.id !== args.id); demoTidyRooms(); return Promise.resolve(clone(D.cfg));
+    case "save_room": {
+      const r = { ...args.room, name: args.room.name.trim() };
+      if (!r.name) return Promise.reject("Give the room a name");
+      const known = (m) => D.cfg.devices.some((d) => d.id === m) || D.cfg.groups.some((g) => g.id === m);
+      r.members = [...new Set(r.members)].filter(known);
+      if (!r.id) r.id = "r" + Math.random().toString(16).slice(2, 10);
+      D.cfg.rooms.forEach((x) => { if (x.id !== r.id) x.members = x.members.filter((m) => !r.members.includes(m)); });
+      const i = D.cfg.rooms.findIndex((x) => x.id === r.id);
+      if (i >= 0) D.cfg.rooms[i] = r; else D.cfg.rooms.push(r);
+      return Promise.resolve(clone(D.cfg));
+    }
+    case "remove_room": D.cfg.rooms = D.cfg.rooms.filter((r) => r.id !== args.id); return Promise.resolve(clone(D.cfg));
+    case "reorder_room": {
+      const r = D.cfg.rooms.find((x) => x.id === args.id);
+      const rank = (m) => { const i = args.ids.indexOf(m); return i < 0 ? Infinity : i; };
+      if (r) r.members = [...r.members].sort((a, b) => rank(a) - rank(b));
+      return wait(150).then(() => clone(D.cfg));
+    }
     case "reorder_devices":
     case "reorder_groups": {
       const key = cmd === "reorder_groups" ? "groups" : "devices";

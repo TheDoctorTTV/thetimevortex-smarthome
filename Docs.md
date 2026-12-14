@@ -11,7 +11,8 @@ bar and Home tiles go two per row.
   Any element with `data-goto="<page>"` opens a page. `showPage()` switches.
 - **Home** is also the device manager (no separate Devices page). ✎ toggles
   edit mode (tap a tile to edit it, grip to reorder), ↻ refreshes known
-  devices, ＋ opens the Add devices sheet (scan, add manually, new group).
+  devices, ＋ opens the Add devices sheet (scan, add manually, new group,
+  new room). They sit in the banner, which is Home's header (see Rooms).
 - **Sheets.** The device editor only closes with Cancel/Save/Remove, so a
   stray click can't throw away typing.
 - **Settings** cards are collapsible; which are open is kept in
@@ -19,6 +20,13 @@ bar and Home tiles go two per row.
 - **Dropdowns.** `enhanceSelect()` draws a themed menu over every `<select>`
   inside `.select-wrap`. The real select stays (invisible) and is the source
   of truth, so the rest of the code uses `.value` and `change` as normal.
+- **Icons** are [Tabler Icons](https://github.com/tabler/tabler-icons)
+  (outline, MIT, credited at the top of `index.html` and next to the icon
+  constants in `app.js`). Each is pasted inline as its inner `<path>`s in a
+  `<svg viewBox="0 0 24 24">`, without Tabler's own attributes or the empty
+  first path; size, colour and stroke come from `style.css` (stroke width 2,
+  round caps and joins, as Tabler draws them). To add one, copy the paths
+  from `icons/outline/<name>.svg` in that repo.
 - **Themes.** All colors come from `--bg`, `--deep`, `--accent`, `--accent2`,
   `--tile`. Use only these in new elements.
 - **Page height.** `body` is `min-height: 100dvh` with `box-sizing:
@@ -78,10 +86,10 @@ the log and comes again whenever the day changes.
 
 | Level | What goes there |
 |-------|-----------------|
-| VERBOSE | Only while **Verbose logging** is on (see below), shown dimmed and italic. |
+| VERBOSE | Only while **Verbose logging** is on (see below), shown dimmed and italic. Also: firewall detail of the import check, size of a received code. |
 | DEBUG | Routine detail, shown dimmed: every device reply with how long it took (`Device 3fa2 (kasa, 10.0.0.53): read OK in 84 ms, on`), page changes, tray clicks, window hidden to the tray, toasts, the executable path, WebKit variables. |
-| INFO  | Things the user did or that changed: power and light changes, saved/removed devices and groups, reorders, every changed setting (`Setting close_to_tray: false → true`), tray menu items, links opened, start-with-system entries written or removed, a second launch showing the window, scans, imports, updates. Startup: version, OS, config folder, how it was started, AppImage path, desktop/session/GDK backend. |
-| WARN  | Something failed: device errors, error toasts, a link that couldn't be opened. |
+| INFO  | Things the user did or that changed: power and light changes, saved/removed devices and groups, reorders, every changed setting (`Setting close_to_tray: false → true`), tray menu items, links opened, start-with-system entries written or removed, a second launch showing the window, scans, updates, the choice made in every confirm box (`UI: Confirm "Import devices?": Cancel`), "Log cleared". Export & import: code shown (never the code itself), whether this device can receive, the received code's device/group count, the import check result even when nothing is new (`Import check: 0 new, 0 updated, 9 unchanged; groups: 0 new, 0 updated, 3 unchanged, 0 already here`), the import itself, and a timeout or cancel. Startup: version, OS, config folder, how it was started, AppImage path, desktop/session/GDK backend. |
+| WARN  | Something failed: device errors, error toasts, a link that couldn't be opened, an import refused or with an unreadable or mistyped code. |
 | ERROR | Cloud import failures, JavaScript errors and unhandled promise rejections. |
 
 - **The UI logs too**, through the `log_ui` command (`log()` in app.js).
@@ -241,7 +249,87 @@ A device can be in several groups and keeps its own tile.
 - **Group light panel** shows only controls every light supports, and sends
   every change to all of them. No favourites (they're per bulb).
 - Share codes carry groups (still `SB1`). Import adds or updates groups by ID
-  and never removes one.
+  and never removes one. Each install makes its own group IDs, so a group
+  with a new ID is skipped when one here has the same name (ignoring case)
+  or the same members (any order); otherwise the same group made on two
+  installs would show up twice (`same_set` in `share.rs`).
+
+## Rooms
+
+Rooms organize Home into tabs; unlike groups they don't control anything
+together. Stored as `rooms: [{ id, name, members }]` (`#[serde(default)]`);
+`members` are group and device IDs, in the room's own tile order.
+
+```
+ _______ ___________ _________
+| Home  | Living rm | Bedroom |           ← room tabs (only once a room exists),
+|       '-----------'---------'---------    the open one runs into the banner
+| Home ● 8 of 9 online  (✎)(↻)(+)   [All off][All on] |  ← the banner is Home's header
+'------------------------------------------------------'
+ [this tab's groups, then devices]
+```
+
+- **One room per item.** A device or group is in one room at most.
+  `save_room` takes the picked items out of any other room; the room editor
+  shows "in Bedroom" next to items that would move. `tidy_rooms` also keeps
+  it that way (first room listing an item keeps it).
+- **Home tab** shows everything, in the Home order. It's the only view until
+  the first room exists; then the tab row appears (`renderRoomTabs`).
+- **The banner is Home's header** (Home has no `.section-head`): title and
+  Online pill on the left, then edit / refresh / add, and All off / All on
+  on the right (a full-width row on phones). It used to show "x/y on",
+  Drawing and Refreshed; those are gone. It's one flat colour (`--ban` on
+  `.home-head`), shared with the open tab so the two read as one piece.
+- **All off / All on** cover the open tab: a room's devices plus its groups'
+  members. The Online pill still covers every device.
+- **Order is per tab.** Dragging on Home saves `reorder_devices` /
+  `reorder_groups`; dragging on a room's tab saves `reorder_room(id, ids)`,
+  the room's own order (groups still before devices). A desk lamp can be
+  last on Home and first in its room.
+- **Tabs** are folder tabs on top of the banner. The open tab is one shared
+  element (`#tab-ind`, banner colour, no bottom edge) that slides between
+  tabs with the same stretch as the sidebar pill (`slideIndicator`, also
+  used by `moveNavIndicator`). Tab backgrounds sit under it, labels
+  (`<span>`) above it. The buttons are only redrawn when rooms or names
+  change. With many rooms the row scrolls sideways.
+- **Swiping** (touch screens, `wireTabSwipe`): a sideways swipe anywhere on
+  Home goes to the next (left) or previous (right) tab. Not in edit mode,
+  not on the tab row (it scrolls on its own), not from within 24 px of the
+  screen's edge (Android's back gesture). It needs 60 px, or a 30 px flick
+  under 250 ms, and at least twice as much sideways as vertical movement.
+  Past the first or last tab the tiles nudge instead. Touch listeners are
+  passive, so scrolling is never held up.
+- **Editing a room's tiles** (edit mode on its tab): each tile gets a −
+  next to its grip that takes it out of the room (`takeOutOfRoom`; the
+  device or group itself stays), and a dashed + square at the end opens the
+  room editor in "add" mode: only what isn't in the room yet, no name field,
+  picked items go at the end of the room's order.
+- **Renaming or removing a room:** in edit mode, tap the open room's tab
+  again (tapping another tab just switches). New rooms come from the Add
+  sheet → New room. Removing a room keeps its devices and groups. An empty
+  room stays until it's removed, with a hint (or just the + in edit mode).
+- Commands: `save_room`, `remove_room`, `reorder_room`. Removing a device or
+  group, or changing a device's ID, updates the rooms too.
+- **The open tab** is remembered in `localStorage` (`home-tab`), not in the
+  config, so switching tabs doesn't write the config or log a setting. A
+  removed room falls back to Home.
+- **Logs** mask room names like groups: `Room 5b20` (`logger::room_label`).
+
+## Animations
+
+All skip themselves when the system asks for reduced motion (`anim()`,
+`reduceMotion()`).
+
+| What | How |
+|---|---|
+| Sidebar pill, open room tab | `slideIndicator`: the leading edge runs ahead, then it settles with a small overshoot |
+| Switching room tabs (tap or swipe) | the new tab's tiles slide in from the side that tab is on, staggered (`setHomeTab`); a swipe past the last tab nudges the tiles |
+| Edit mode | ✎/✓ turn into each other; grips and − pop in (⏻ when leaving); the + square and hint slide in (`setEditMode`) |
+| ↻ refresh | the icon spins while refreshing and finishes its turn before stopping (`spinWhile`) |
+| New tiles | tiles that weren't on the open tab at the last draw pop in (added devices, groups, "add to room"); not on first draw or a tab switch (`shownTiles`) |
+| − (out of room) | the tile shrinks away, the rest close the gap (`animateTileReorder`) |
+| New room | its tab opens up from nothing, then the open tab slides onto it |
+| Sheets | the Add sheet grows out of +, editors out of the tile (edit mode), "add to room" out of the + square, the room editor out of its tab; they shrink back on close (`morphOpen` / `morphClose`). Swapping one sheet for another skips the shrink (`closeNow`) |
 
 ## Drag to reorder
 
@@ -249,7 +337,8 @@ In edit mode each tile has a grip. Pointer events, not HTML5 drag and drop,
 because `draggable` doesn't work with touch in Android's WebView.
 
 - Only the grip has `touch-action: none`, so swiping elsewhere still scrolls.
-- Groups and devices are ordered separately.
+- Groups and devices are ordered separately. A room's tab has its own order
+  (see Rooms).
 - `renderHome` skips redraws while dragging, or a status refresh would delete
   the tile under the finger.
 - Saved with `reorder_devices(ids)` / `reorder_groups(ids)`. `reorder_by`
@@ -485,11 +574,40 @@ menu has Show, Check for updates, website, GitHub, Quit.
 ## App updates
 
 From the GitHub releases of `REPO` (`lib.rs`), code in `updates.rs`, UI on
-About. The **Pre-releases** box (`update_prerelease`) switches between
-releases only and pre-releases only. Any listed version can be installed,
-including reinstall and downgrade. Updates are always checked on launch
-(quietly: the pill on About only changes; there's no setting for it).
+About. **Settings → General → Pre-release updates** (`update_prerelease`)
+switches between releases only and pre-releases only. Updates are always
+checked on launch (quietly: the pill on About only changes; there's no
+setting for it). Nothing ever installs on its own: the user presses the
+button.
 
+- **Update dialog on launch** (`promptUpdate()` in `app.js`). When the launch
+  check finds a newer version that can be installed here, a dialog shows its
+  release notes with **Skip** and **Update**, instead of the "is available"
+  toast. Skip (or a click outside) saves that version in `update_skipped`:
+  later launches don't open the dialog or show the toast for it (the pill
+  and the Update button on About still offer it), but the next newer version opens
+  it again. Update counts as the confirmation: it goes to About (where the
+  download progress is) and installs without a second confirm box. Never
+  shown for a downgrade, or when the install is blocked (then the toast and
+  the note on About explain it). Manual checks never open it.
+
+- **One button, no version picker.** Older versions can be buggy, so the app
+  never offers them. About has Release notes plus one update button
+  (`renderUpdateButton()` in `app.js`), which only ever targets the newest
+  version of the channel:
+
+  | Newest vs. running | Desktop           | Android           |
+  |--------------------|-------------------|-------------------|
+  | newer              | Update            | Update            |
+  | same               | Check for updates | Check for updates |
+  | older              | Downgrade         | Check for updates |
+
+  "Older" means the running build isn't in the channel (a dev build or the
+  other channel). Android refuses to downgrade without uninstalling first.
+  There's no reinstall, as in most apps. If the update can't be installed on
+  this build (e.g. not run from an AppImage, or no file for this platform),
+  the button stays on "Check for updates" and a note under it says why.
+- **GitHub** is the small mark next to the version pill (opens the repo).
 - **Versions** are compared numerically; a version without a suffix beats the
   same with one. The version lives only in `Cargo.toml`: `tauri.conf.json`
   has no `version`, so Tauri uses Cargo's.
@@ -505,7 +623,7 @@ including reinstall and downgrade. Updates are always checked on launch
 
 ## Sharing devices between installs
 
-Settings → Export & import copies devices and groups (not settings). Code:
+Settings → Export & import copies devices, groups and rooms (not settings). Code:
 `transfer.rs`, `share.rs`.
 
 ```
@@ -530,11 +648,18 @@ AES-256-GCM device list ──────────────────�
   import only (one `pkexec` prompt; a root script closes them afterwards even
   if the app crashes), use a text code, or copy a permanent rule (not
   recommended).
-- **Text code fallback:** `SB1:` + base64 of `{"devices":[…],"groups":[…]}`.
+- **Text code fallback:** `SB1:` + base64 of `{"devices":[…],"groups":[…],"rooms":[…]}`.
   Contains local keys in readable form. A new format would be `SB2:`; new
   optional fields don't need one.
 - **Import never removes** devices or groups, and empty fields don't
-  overwrite existing ones.
+  overwrite existing ones. It never reorders either: what's already here
+  keeps its place on Home, new devices and groups go at the end. Groups that
+  are already here under another ID are skipped (see Groups).
+- **Rooms import the same way** (by ID, else skipped if the name or members
+  match), but where things are here wins: an item already in a room here
+  stays put, so an incoming room only takes items not in a room yet, and is
+  skipped if that leaves it empty. A room that lists a skipped group gets
+  the matching group here instead. Older versions ignore `rooms` in a code.
 
 ## Name and app ID
 

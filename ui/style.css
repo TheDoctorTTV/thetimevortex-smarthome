@@ -159,7 +159,7 @@ main { flex: 1; min-width: 0; padding: 34px 48px 40px; }
 /* Edit button: pencil normally, check mark while editing. */
 #btn-edit .i-done, #btn-edit.active .i-edit { display: none; }
 #btn-edit.active .i-done { display: block; }
-.icon-btn svg { width: 20px; height: 20px; stroke: currentColor; fill: none; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.icon-btn svg { width: 20px; height: 20px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .icon-btn .spin { width: 18px; height: 18px; border: 2px solid rgba(255,255,255,.35); border-top-color: #fff; border-radius: 50%; animation: rot .7s linear infinite; }
 .icon-btn .spin + svg { display: none; }
 
@@ -268,22 +268,58 @@ select option { background: var(--deep); }
 
 /* ------------------------------------------------------------ home
    The summary banner across the top, then one square-ish tile per device. */
-.banner {
-  display: flex; align-items: center; gap: 28px; padding: 16px 24px; margin-bottom: 18px;
-  border-radius: 22px; box-shadow: var(--shadow);
-  background: linear-gradient(110deg, color-mix(in srgb, var(--accent) 55%, var(--tile)), var(--accent2) 120%);
-  border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
+/* The banner is Home's header (no .section-head on Home). One flat colour
+   (--ban), which the open room tab shares so the two read as one piece. */
+.home-head {
+  --ban: color-mix(in srgb, var(--accent) 55%, var(--tile));
+  --ban-line: color-mix(in srgb, var(--accent) 40%, transparent);
+  margin-bottom: 18px;
 }
-.ban-big { display: flex; align-items: baseline; gap: 8px; flex: none; }
-.ban-big span { font-size: 34px; font-weight: 700; line-height: 1; }
-.ban-big small { font-size: 13px; color: rgba(255,255,255,.75); }
-.ban-stats { display: flex; gap: 28px; margin-left: auto; font-size: 12.5px; min-width: 0; }
-.ban-stats div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.ban-stats span { color: rgba(255,255,255,.72); font-size: 11.5px; }
-.ban-stats b { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.banner {
+  display: flex; align-items: center; gap: 14px 18px; padding: 16px 20px 16px 24px; flex-wrap: wrap;
+  border-radius: 22px; box-shadow: var(--shadow); background: var(--ban); border: 1px solid var(--ban-line);
+}
+.ban-title { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.ban-title h2 { margin: 0; font-size: 26px; font-weight: 600; letter-spacing: .2px; white-space: nowrap; }
+.ban-tools { display: flex; gap: 8px; }
+/* On the banner the round buttons are white-tinted, not accent on accent. */
+.banner .icon-btn { width: 38px; height: 38px; background: rgba(255,255,255,.14); }
+.banner .icon-btn.active { background: #fff; color: var(--accent); }
+.icon-btn.spinning svg { animation: rot .8s linear infinite; }
+.banner .status-pill { border-color: rgba(255,255,255,.3); color: rgba(255,255,255,.85); }
+.ban-actions { display: flex; gap: 8px; flex: none; margin-left: auto; }
+.ban-actions .btn { border-color: rgba(255,255,255,.5); }
 
 .tile-grid { display: grid; grid-template-columns: repeat(auto-fill, 200px); justify-content: center; gap: 16px; }
 .edit-hint { text-align: center; color: var(--muted); font-size: 12.5px; margin: -4px 0 14px; }
+
+/* Room tabs: folder tabs on top of the banner. The open tab is drawn by
+   one shared piece (.tab-ind) in the banner's colour with no bottom edge,
+   so it runs into the banner; it slides from tab to tab like the sidebar's
+   pill (slideIndicator in app.js). The tabs' own backgrounds are darker and
+   sit under it; their labels sit above it. The banner's top-left corner is
+   square so the first tab joins it cleanly. Many rooms scroll sideways. */
+.room-tabs { display: flex; gap: 4px; padding: 0; overflow-x: auto; scrollbar-width: none; position: relative; z-index: 1; margin-bottom: -1px; }
+.tab-ind {
+  position: absolute; left: 0; top: 0; width: 0; height: 0; z-index: 1; box-sizing: border-box; pointer-events: none;
+  background: var(--ban); border: 1px solid var(--ban-line); border-bottom: 0; border-radius: 14px 14px 0 0;
+  opacity: 0; transition: opacity .2s;
+}
+.tab-ind.ready { opacity: 1; }
+.room-tab > span { position: relative; z-index: 2; }
+.room-tabs::-webkit-scrollbar { display: none; }
+.room-tab {
+  flex: none; max-width: 220px; height: 36px; padding: 0 18px; border-radius: 14px 14px 0 0;
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent); border-bottom: 0;
+  background: var(--tile); color: var(--muted); font: inherit; font-size: 12.5px; cursor: pointer;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: background .2s, color .2s;
+}
+.room-tab:hover { color: var(--text); }
+.room-tab.active { color: #fff; }
+/* Tabs showing: the banner's top-left corner meets the first tab. */
+.room-tabs:not([hidden]) + .banner { border-top-left-radius: 0; }
+
+
 
 .plug {
   border-radius: 22px; padding: 16px 16px 16px 18px; min-height: 150px; min-width: 0;
@@ -303,7 +339,27 @@ select option { background: var(--deep); }
 }
 .drag-handle:hover { border-color: rgba(255,255,255,.7); background: rgba(255,255,255,.12); }
 .drag-handle:focus-visible { outline: none; box-shadow: 0 0 0 2px rgba(255,255,255,.5); }
-.drag-handle svg { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 3.2; stroke-linecap: round; }
+.drag-handle svg { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+/* Edit mode on a room's tab: − (take it out of the room) next to the grip. */
+.edit-corner { display: flex; gap: 8px; align-items: center; }
+.tile-minus {
+  width: 34px; height: 34px; border-radius: 50%; padding: 0; flex: none; cursor: pointer;
+  display: grid; place-items: center; color: #fff;
+  border: 1px solid color-mix(in srgb, var(--bad) 70%, transparent);
+  background: color-mix(in srgb, var(--bad) 18%, transparent); transition: background .15s;
+}
+.tile-minus:hover { background: color-mix(in srgb, var(--bad) 40%, transparent); }
+.tile-minus svg { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-width: 2.6; stroke-linecap: round; }
+/* Edit mode on a room's tab: the last square adds devices and groups to it.
+   Not a .plug, so dragging never treats it as a tile. */
+.add-tile {
+  border-radius: 22px; min-height: 150px; min-width: 0; padding: 16px; cursor: pointer;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;
+  background: transparent; color: var(--muted); font: inherit; font-size: 12.5px;
+  border: 1.5px dashed color-mix(in srgb, var(--accent) 60%, transparent); transition: background .15s, color .15s;
+}
+.add-tile:hover { color: var(--text); background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.add-tile svg { width: 30px; height: 30px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; }
 /* The tile's own spot while it's being dragged: an empty dashed slot. */
 .tile-grid .plug.drag-hole {
   background: transparent; box-shadow: none;
@@ -324,8 +380,7 @@ body.reordering, body.reordering * { cursor: grabbing !important; user-select: n
   width: 42px; height: 42px; border-radius: 50%; display: grid; place-items: center;
   background: rgba(255,255,255,.08); border: 1px solid var(--line);
 }
-.plug-icon svg { width: 22px; height: 22px; stroke: #fff; fill: none; stroke-width: 2.2; stroke-linecap: round; }
-.plug-icon svg .fill { fill: #fff; stroke: none; }
+.plug-icon svg { width: 22px; height: 22px; color: #fff; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .plug .txt { min-width: 0; padding-top: 14px; }
 .plug .name { font-size: 16px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .plug .state { font-size: 12px; color: var(--muted); margin-top: 3px; }
@@ -353,7 +408,7 @@ body.reordering, body.reordering * { cursor: grabbing !important; user-select: n
   width: 46px; height: 46px; border-radius: 50%; border: 2px solid rgba(255,255,255,.3); flex: none;
   background: transparent; cursor: pointer; display: grid; place-items: center; transition: all .2s; color: #fff;
 }
-.power svg { width: 22px; height: 22px; stroke: currentColor; fill: none; stroke-width: 2.4; stroke-linecap: round; }
+.power svg { width: 22px; height: 22px; stroke: currentColor; fill: none; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
 .power:hover { border-color: rgba(255,255,255,.6); }
 .power.on { background: var(--accent); border-color: var(--accent); box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent) 22%, transparent); }
 .power:disabled { cursor: default; opacity: .5; }
@@ -363,7 +418,7 @@ body.reordering, body.reordering * { cursor: grabbing !important; user-select: n
 .empty p { margin: 6px 0; }
 .empty .btn { margin-top: 14px; }
 .empty-icon { width: 56px; height: 56px; margin: 0 auto 10px; border-radius: 50%; background: var(--tile); display: grid; place-items: center; }
-.empty-icon svg { width: 26px; height: 26px; stroke: #fff; fill: none; stroke-width: 2.4; stroke-linecap: round; }
+.empty-icon svg { width: 26px; height: 26px; stroke: #fff; fill: none; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
 
 /* ------------------------------------------------------------ sheets
    Pop-ups opened from Home: Add devices (＋) and the device editor. */
@@ -402,6 +457,7 @@ body.reordering, body.reordering * { cursor: grabbing !important; user-select: n
 .notes-body a { color: var(--accent); }
 .notes-body hr { border: 0; border-top: 1px solid var(--line); margin: 12px 0; }
 .notes-empty { color: var(--muted); }
+.modal-card p.upd-modal-after { margin: 12px 0 0; }
 
 /* share modal */
 .share-card { width: min(360px, 100%); }
@@ -507,10 +563,17 @@ html.scanning .app, html.scanning .modal, html.scanning body::before { visibilit
 .info-card div { display: flex; justify-content: space-between; gap: 10px; padding: 7px 0; }
 .info-card div span:first-child { color: var(--muted); }
 
-.update-card { width: min(420px, 100%); margin: -6px 0 22px; text-align: left; }
-.update-row { display: flex; align-items: flex-end; gap: 18px; }
-.update-row .field { flex: 1; min-width: 0; }
-.update-row .check { height: 30px; flex: none; }
+/* Version pill with a small GitHub mark on its right. */
+.about-ver { display: inline-flex; align-items: center; gap: 8px; }
+.gh-btn {
+  width: 26px; height: 26px; padding: 0; border: 0; border-radius: 50%; background: none;
+  color: var(--muted); cursor: pointer; display: grid; place-items: center; transition: color .15s, transform .1s;
+}
+.gh-btn:hover { color: var(--text); }
+.gh-btn:active { transform: translateY(1px); }
+.gh-btn svg { width: 20px; height: 20px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.update-card { width: min(420px, 100%); margin: -10px 0 18px; text-align: left; }
+.update-card:not(:has(> :not([hidden]))) { display: none; }
 .progress { margin-top: 12px; font-size: 11.5px; color: var(--muted); }
 .progress .bar { height: 6px; border-radius: var(--radius); background: var(--deep); overflow: hidden; margin-bottom: 6px; }
 .progress .bar i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .2s; }
@@ -572,10 +635,15 @@ html.scanning .app, html.scanning .modal, html.scanning body::before { visibilit
   .card > summary { padding: 13px 16px; }
   .card-body { padding: 2px 16px 16px; }
   .plug { min-height: 140px; padding: 14px; border-radius: 20px; }
-  .banner { gap: 16px; padding: 14px 18px; border-radius: 20px; margin-bottom: 14px; }
-  .ban-big span { font-size: 30px; }
-  .ban-stats { gap: 18px; }
-  .drag-handle { width: 32px; height: 32px; }
+  .banner { padding: 14px 16px; border-radius: 20px; }
+  .ban-title { flex-direction: column; align-items: flex-start; gap: 6px; }
+  .ban-title h2 { font-size: 22px; }
+  .ban-tools { margin-left: auto; }
+  .banner .icon-btn { width: 36px; height: 36px; }
+  .ban-actions { width: 100%; margin-left: 0; }
+  .ban-actions .btn { flex: 1; justify-content: center; }
+  .drag-handle, .tile-minus { width: 32px; height: 32px; }
+  .add-tile { min-height: 140px; border-radius: 20px; }
   .theme-grid { grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); }
   .actions .btn { flex: 1; justify-content: center; }
   .console { height: 52vh; }
@@ -610,7 +678,7 @@ html.scanning .app, html.scanning .modal, html.scanning body::before { visibilit
 /* .on is set from JS (renderLightPanel), not :has(), for older webviews. */
 .lp-auto.on { background: color-mix(in srgb, var(--accent) 16%, var(--deep)); border-color: color-mix(in srgb, var(--accent) 55%, transparent); }
 .lp-auto-icon { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; background: rgba(255,255,255,.08); flex: none; }
-.lp-auto-icon svg { width: 18px; height: 18px; stroke: #ffd27a; fill: none; stroke-width: 2; stroke-linecap: round; }
+.lp-auto-icon svg { width: 18px; height: 18px; stroke: #ffd27a; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .lp-auto-txt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
 .lp-auto-txt small { font-size: 11.5px; color: var(--muted); }
 .lp-auto input { display: none; }

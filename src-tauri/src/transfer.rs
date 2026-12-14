@@ -198,8 +198,14 @@ pub async fn receive(code: &str, cancel: Arc<Notify>) -> Result<String, String> 
         }
     };
     tokio::select! {
-        r = timeout(LIFETIME, work) => r.unwrap_or_else(|_| Err("Nothing arrived within 2 minutes. Start Export on the other device and try again.".into())),
-        _ = cancel.notified() => Err(CANCELLED.into()),
+        r = timeout(LIFETIME, work) => r.unwrap_or_else(|_| {
+            crate::info!("Import: timed out, nothing arrived within {} s", LIFETIME.as_secs());
+            Err("Nothing arrived within 2 minutes. Start Export on the other device and try again.".into())
+        }),
+        _ = cancel.notified() => {
+            crate::info!("Import: cancelled");
+            Err(CANCELLED.into())
+        }
     }
 }
 
@@ -312,8 +318,14 @@ pub async fn send(code: &str, payload: &str, targets: Vec<Ipv4Addr>, cancel: Arc
         }
     };
     tokio::select! {
-        r = timeout(LIFETIME, work) => r.unwrap_or_else(|_| Err("No device was waiting with this code within 2 minutes. On the other device, open Import and enter the code, then try again.".into())),
-        _ = cancel.notified() => Err(CANCELLED.into()),
+        r = timeout(LIFETIME, work) => r.unwrap_or_else(|_| {
+            crate::info!("Export: timed out, no device was waiting within {} s", LIFETIME.as_secs());
+            Err("No device was waiting with this code within 2 minutes. On the other device, open Import and enter the code, then try again.".into())
+        }),
+        _ = cancel.notified() => {
+            crate::info!("Export: cancelled");
+            Err(CANCELLED.into())
+        }
     }
 }
 

@@ -86,6 +86,9 @@ pub struct Settings {
     pub close_to_tray: bool,
     /// Update channel: false = releases only, true = pre-releases only.
     pub update_prerelease: bool,
+    /// The version whose launch update dialog was skipped ("" = none). That
+    /// version won't open the dialog again; a newer one will.
+    pub update_skipped: String,
     /// Minutes between automatic network scans, so devices whose IP changed
     /// are found again; 0 = off.
     pub auto_scan_interval: u32,
@@ -115,6 +118,7 @@ impl Default for Settings {
             start_minimized: false,
             close_to_tray: false,
             update_prerelease: false,
+            update_skipped: String::new(),
             auto_scan_interval: 0,
             auto_scan: None,
             scan_on_failure: true,
@@ -137,13 +141,27 @@ pub struct Group {
     pub members: Vec<String>,
 }
 
-// `#[serde(default)]` on the struct: configs from before groups existed have
-// no `groups` field and still load, with no groups.
+/// A room: its own tab on Home, only for organizing (unlike a group, it
+/// doesn't control anything together). Members are group and device IDs in
+/// the room's own tile order (groups still show before devices). A device
+/// or group is in one room at most; the Home tab shows everything.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Room {
+    /// Made by the app ("r" + 8 hex digits), never shown.
+    pub id: String,
+    pub name: String,
+    pub members: Vec<String>,
+}
+
+// `#[serde(default)]` on the struct: configs from before groups (or rooms)
+// existed have no `groups` (`rooms`) field and still load, with none.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
     pub devices: Vec<Device>,
     pub groups: Vec<Group>,
+    pub rooms: Vec<Room>,
     pub settings: Settings,
 }
 
@@ -160,6 +178,18 @@ impl Config {
         let before = self.groups.len();
         self.groups.retain(|g| !g.members.is_empty());
         before - self.groups.len()
+    }
+
+    /// Keeps rooms pointing at real devices and groups, each listed once,
+    /// and each in one room at most (the first room that lists it keeps it).
+    /// A room left empty stays: only the user removes a room.
+    pub fn tidy_rooms(&mut self) {
+        let ids: std::collections::HashSet<&str> =
+            self.devices.iter().map(|d| d.id.as_str()).chain(self.groups.iter().map(|g| g.id.as_str())).collect();
+        let mut seen = std::collections::HashSet::new();
+        for r in &mut self.rooms {
+            r.members.retain(|m| ids.contains(m.as_str()) && seen.insert(m.clone()));
+        }
     }
 
     pub fn path(dir: &Path) -> PathBuf {

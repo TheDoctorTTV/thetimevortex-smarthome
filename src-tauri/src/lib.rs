@@ -12,7 +12,7 @@ mod transfer;
 mod tuya;
 mod updates;
 
-use config::{Config, Device, Group, Settings, PROTOCOLS, PROTOCOL_KASA, PROTOCOL_TUYA};
+use config::{Config, Device, Group, Room, Settings, PROTOCOLS, PROTOCOL_KASA, PROTOCOL_TUYA};
 use serde::Serialize;
 use serde_json::{Map, Value};
 use std::collections::{HashMap, HashSet};
@@ -377,9 +377,11 @@ fn save_device(state: State<'_, AppState>, device: Device, original_id: Option<S
     }
     info!("Saved {}", logger::device_label(&device.id));
     state.update(|c| {
-        // A changed ID is changed in the groups too, so the device stays in them.
+        // A changed ID is changed in the groups and rooms too, so the device stays in them.
         if device.id != original {
-            for m in c.groups.iter_mut().flat_map(|g| g.members.iter_mut()) {
+            let groups = c.groups.iter_mut().flat_map(|g| g.members.iter_mut());
+            let rooms = c.rooms.iter_mut().flat_map(|r| r.members.iter_mut());
+            for m in groups.chain(rooms) {
                 if *m == original {
                     *m = device.id.clone();
                 }
@@ -402,6 +404,8 @@ fn remove_device(state: State<'_, AppState>, id: String) -> Result<Config, Strin
         if dropped > 0 {
             info!("Removed {dropped} group(s) that had no devices left");
         }
+        // And its room (and the rooms of any group that went with it).
+        c.tidy_rooms();
     })
 }
 
@@ -438,7 +442,73 @@ fn save_group(state: State<'_, AppState>, group: Group) -> Result<Config, String
 #[tauri::command]
 fn remove_group(state: State<'_, AppState>, id: String) -> Result<Config, String> {
     info!("Removed {}", logger::group_label(&id));
-    state.update(|c| c.groups.retain(|g| g.id != id))
+    state.update(|c| {
+        c.groups.retain(|g| g.id != id);
+        c.tidy_rooms();
+    })
+}
+
+/// Create a room (empty `id`) or change one. Members are group and device
+/// IDs; unknown ones are left out. A room can be empty. Each member leaves
+/// whatever other room it was in, since an item is in one room at most.
+#[tauri::command]
+fn save_room(state: State<'_, AppState>, room: Room) -> Result<Config, String> {
+    let mut room = room;
+    room.name = room.name.trim().to_string();
+    if room.name.is_empty() {
+        return Err("Give the room a name".into());
+    }
+    let cfg = state.config();
+    let known = |m: &String| cfg.devices.iter().any(|d| &d.id == m) || cfg.groups.iter().any(|g| &g.id == m);
+    let mut seen = HashSet::new();
+    room.members.retain(|m| known(m) && seen.insert(m.clone()));
+    if room.id.is_empty() {
+        room.id = loop {
+            let id = format!("r{:08x}", rand::random::<u32>());
+            if !cfg.rooms.iter().any(|r| r.id == id) {
+                break id;
+            }
+        };
+    }
+    let moved = cfg
+        .rooms
+        .iter()
+        .filter(|r| r.id != room.id)
+        .flat_map(|r| r.members.iter())
+        .filter(|m| room.members.contains(*m))
+        .count();
+    info!("Saved {} ({} item(s))", logger::room_label(&room.id), room.members.len());
+    if moved > 0 {
+        info!("Moved {moved} item(s) into {} from other rooms", logger::room_label(&room.id));
+    }
+    state.update(|c| {
+        for r in c.rooms.iter_mut().filter(|r| r.id != room.id) {
+            r.members.retain(|m| !room.members.contains(m));
+        }
+        match c.rooms.iter_mut().find(|r| r.id == room.id) {
+            Some(r) => *r = room,
+            None => c.rooms.push(room),
+        }
+    })
+}
+
+/// Remove a room. Its devices and groups stay (on the Home tab).
+#[tauri::command]
+fn remove_room(state: State<'_, AppState>, id: String) -> Result<Config, String> {
+    info!("Removed {}", logger::room_label(&id));
+    state.update(|c| c.rooms.retain(|r| r.id != id))
+}
+
+/// Put a room's tiles in this order (drag to reorder on its tab). Its own
+/// order, separate from the Home tab's.
+#[tauri::command]
+fn reorder_room(state: State<'_, AppState>, id: String, ids: Vec<String>) -> Result<Config, String> {
+    info!("Reordered {}", logger::room_label(&id));
+    state.update(|c| {
+        if let Some(r) = c.rooms.iter_mut().find(|r| r.id == id) {
+            config::reorder_by(&mut r.members, &ids, |m| m);
+        }
+    })
 }
 
 /// Put the devices in this order (drag to reorder on Home). The whole order
@@ -779,6 +849,8 @@ fn mask_text(text: String) -> String {
 #[tauri::command]
 fn clear_logs() {
     logger::clear();
+    // First line after the wipe, so a saved log shows earlier lines were removed.
+    info!("Log cleared");
 }
 
 /// Every link in the UI. On Windows and Linux it goes through desktop.rs,
@@ -905,7 +977,7 @@ fn log_verbose_snapshot(cfg: &Config) {
         Ok(v) => verbose!("WebView: {v}"),
         Err(e) => verbose!("WebView version unknown: {e}"),
     }
-    verbose!("Saved: {} device(s), {} group(s)", cfg.devices.len(), cfg.groups.len());
+    verbose!("Saved: {} device(s), {} group(s), {} room(s)", cfg.devices.len(), cfg.groups.len(), cfg.rooms.len());
     for d in &cfg.devices {
         let proto = if d.protocol.is_empty() { "no protocol" } else { d.protocol.as_str() };
         let ip = if d.ip.trim().is_empty() { "no IP" } else { d.ip.trim() };
@@ -921,6 +993,14 @@ fn log_verbose_snapshot(cfg: &Config) {
     for g in &cfg.groups {
         let members: Vec<String> = g.members.iter().map(|m| logger::device_label(m)).collect();
         verbose!("{}: {}", logger::group_label(&g.id), members.join(", "));
+    }
+    for r in &cfg.rooms {
+        let members: Vec<String> = r
+            .members
+            .iter()
+            .map(|m| if cfg.groups.iter().any(|g| &g.id == m) { logger::group_label(m) } else { logger::device_label(m) })
+            .collect();
+        verbose!("{}: {}", logger::room_label(&r.id), if members.is_empty() { "(empty)".into() } else { members.join(", ") });
     }
 }
 
@@ -994,6 +1074,8 @@ fn export_start(state: State<'_, AppState>) -> Result<ExportStart, String> {
     }
     let code = transfer::new_code();
     let svg = share::qr_svg(&format!("{}{code}", transfer::QR_PREFIX))?;
+    // The code itself is never logged: it's what lets the other device in.
+    info!("Export: showing a 6-digit code for {count} device(s)");
     Ok(ExportStart { code, svg, count })
 }
 
@@ -1018,7 +1100,25 @@ async fn export_send(state: State<'_, AppState>, code: String) -> Result<String,
 /// Whether this device can receive an import (see `transfer::listen_check`).
 #[tauri::command]
 fn import_check() -> transfer::ListenCheck {
-    transfer::listen_check()
+    let check = transfer::listen_check();
+    log_listen_check(&check);
+    check
+}
+
+/// One line on whether this device can receive an import, plus the firewall
+/// detail when verbose logging is on.
+fn log_listen_check(check: &transfer::ListenCheck) {
+    let firewall = if check.firewall.is_empty() { "none found" } else { check.firewall.as_str() };
+    if check.can_listen {
+        info!("Import check: this device can receive (firewall: {firewall})");
+    } else {
+        info!("Import check: this device can't receive yet (firewall: {firewall}): {}", check.reason);
+    }
+    verbose!(
+        "Import check: can open the ports for one import: {}, {} optional firewall command(s) offered",
+        if check.can_open_temp { "yes" } else { "no" },
+        check.commands.len()
+    );
 }
 
 /// Wait for the exporting device and return the share code it sent; the UI
@@ -1027,12 +1127,23 @@ fn import_check() -> transfer::ListenCheck {
 async fn import_receive(state: State<'_, AppState>, code: String) -> Result<String, String> {
     let check = transfer::listen_check();
     if !check.can_listen {
+        warn!("Import: refused, {}", check.reason);
         return Err(check.reason);
     }
-    let code = transfer::parse_code(&code)?;
+    let code = transfer::parse_code(&code).inspect_err(|e| warn!("Import: the code entered isn't valid ({e})"))?;
     let cancel = state.new_transfer();
     let received = transfer::receive(&code, cancel).await?;
-    share::decode(&received)?; // check it before the UI previews it
+    // Check it before the UI previews it.
+    match share::decode(&received) {
+        Ok(p) => {
+            info!("Import: the received code is valid ({} device(s), {} group(s))", p.devices.len(), p.groups.len());
+            verbose!("Import: received code is {} characters", received.len());
+        }
+        Err(e) => {
+            warn!("Import: the received code can't be read ({e})");
+            return Err(e);
+        }
+    }
     Ok(received)
 }
 
@@ -1096,9 +1207,25 @@ fn share_code(state: State<'_, AppState>) -> Result<ShareCode, String> {
 /// What importing a share code would do, without saving anything.
 #[tauri::command]
 fn preview_share(state: State<'_, AppState>, code: String) -> Result<share::MergeResult, String> {
-    let incoming = share::decode(&code)?;
+    let incoming = share::decode(&code).inspect_err(|e| warn!("Import check: the code can't be read ({e})"))?;
     let mut cfg = state.config();
-    Ok(share::merge(&mut cfg, incoming))
+    let r = share::merge(&mut cfg, incoming);
+    info!(
+        "Import check: {} new, {} updated, {} unchanged; groups: {} new, {} updated, {} unchanged, {} already here; \
+         rooms: {} new, {} updated, {} unchanged, {} skipped",
+        r.added,
+        r.updated,
+        r.unchanged,
+        r.groups_added,
+        r.groups_updated,
+        r.groups_unchanged,
+        r.groups_skipped,
+        r.rooms_added,
+        r.rooms_updated,
+        r.rooms_unchanged,
+        r.rooms_skipped
+    );
+    Ok(r)
 }
 
 #[derive(Serialize)]
@@ -1114,8 +1241,19 @@ fn import_share(state: State<'_, AppState>, code: String) -> Result<ShareImport,
     let mut result = share::MergeResult::default();
     let config = state.update(|c| result = share::merge(c, incoming))?;
     info!(
-        "Imported a share code: {} added, {} updated, {} unchanged; groups: {} added, {} updated",
-        result.added, result.updated, result.unchanged, result.groups_added, result.groups_updated
+        "Imported a share code: {} added, {} updated, {} unchanged; groups: {} added, {} updated, {} unchanged, {} already here; \
+         rooms: {} added, {} updated, {} unchanged, {} skipped",
+        result.added,
+        result.updated,
+        result.unchanged,
+        result.groups_added,
+        result.groups_updated,
+        result.groups_unchanged,
+        result.groups_skipped,
+        result.rooms_added,
+        result.rooms_updated,
+        result.rooms_unchanged,
+        result.rooms_skipped
     );
     Ok(ShareImport { config, result })
 }
@@ -1167,7 +1305,12 @@ pub fn run() {
             if migrated {
                 info!("Copied your settings and devices from the old Switchboard folder");
             }
-            info!("Loaded {} device(s) and {} group(s)", cfg.devices.len(), cfg.groups.len());
+            info!(
+                "Loaded {} device(s), {} group(s) and {} room(s)",
+                cfg.devices.len(),
+                cfg.groups.len(),
+                cfg.rooms.len()
+            );
             log_environment(&dir);
             log_verbose_snapshot(&cfg);
             updates::cleanup_after_update(app.handle());
@@ -1221,6 +1364,9 @@ pub fn run() {
             reorder_groups,
             save_group,
             remove_group,
+            save_room,
+            remove_room,
+            reorder_room,
             device_status,
             set_power,
             set_light,

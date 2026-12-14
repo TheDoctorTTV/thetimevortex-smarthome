@@ -4,7 +4,8 @@
 //! Masking happens at two levels:
 //!
 //! * **Stored** (`push` → `mask`): the home folder becomes `~`, and saved
-//!   device and group names and IDs become `Device 3fa2` / `Group 07c1` (a
+//!   device, group and room names and IDs become `Device 3fa2` / `Group 07c1`
+//!   / `Room 5b20` (a
 //!   short hash of the ID, so the same device has the same label in every
 //!   line and every run). Nothing can get these back, and nothing has to
 //!   remember to mask them.
@@ -55,7 +56,7 @@ pub fn sync(cfg: &crate::config::Config) {
     let mut add = |text: &str, label: String| {
         let text = text.trim();
         // One-letter names would eat ordinary words; labels aren't masked again.
-        if text.chars().count() >= 2 && !matches!(text, "Device" | "Group") && !masks.iter().any(|(t, _)| t == text) {
+        if text.chars().count() >= 2 && !matches!(text, "Device" | "Group" | "Room") && !masks.iter().any(|(t, _)| t == text) {
             masks.push((text.to_string(), label));
         }
     };
@@ -67,6 +68,10 @@ pub fn sync(cfg: &crate::config::Config) {
         add(&g.name, group_label(&g.id));
         add(&g.id, group_label(&g.id));
     }
+    for r in &cfg.rooms {
+        add(&r.name, room_label(&r.id));
+        add(&r.id, room_label(&r.id));
+    }
     masks.sort_by_key(|(t, _)| std::cmp::Reverse(t.len()));
 }
 
@@ -77,6 +82,10 @@ pub fn device_label(id: &str) -> String {
 
 pub fn group_label(id: &str) -> String {
     format!("Group {:04x}", short_hash(id))
+}
+
+pub fn room_label(id: &str) -> String {
+    format!("Room {:04x}", short_hash(id))
 }
 
 /// FNV-1a, folded to 16 bits: stable across runs and platforms.

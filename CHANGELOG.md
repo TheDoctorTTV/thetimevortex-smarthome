@@ -7,6 +7,33 @@ new empty `[Unreleased]` above it.
 
 ## [Unreleased]
 
+## [1.0.0-beta1] - 2026-12-14
+
+### Added 
+- Update popup on startup when there is an update available, with the option to skip that version.
+- Rooms: organize your devices and groups into tabs on the home page. Each room has its own order, and rooms are included in export and import.
+- Animations for switching tabs, edit mode, refresh, adding devices and adding to a room.
+- Swipe left or right on the home page to switch tabs on mobile (not in edit mode).
+
+### Fixed
+- Importing no longer duplicates groups you already have.
+
+### Changes
+- More logging for export and import, including when nothing new was imported, timeouts and cancels.
+- Confirm dialogs now log what you picked.
+- Cleaned up about page.
+- Check for updates and install merged into one button.
+- Pre-releases toggle moved to settings.
+- GitHub button is now an icon next to the version.
+- Home page header and banner merged into one, with edit, refresh, add, all off and all on in it. All off and all on only affect the open tab.
+- New icons from Tabler Icons.
+
+### Removed
+- Version dropdown, you can't install older versions from the app anymore.
+- Reinstall button.
+- Downgrading on Android.
+- On count, drawing and last refreshed from the home banner.
+
 ## [0.3.1-alpha2] - 2026-12-13
 
 ### Fixed
