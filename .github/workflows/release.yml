@@ -1,9 +1,12 @@
-# Builds the Linux AppImage, Windows .exe and Android .apk with ./build-all.sh.
+# Builds the Linux AppImage, Windows .exe and Android .apk.
 #
 #   Push a tag  v<version>  -> builds, then publishes a GitHub release with
 #                              CHANGELOG.md's "## [<version>]" section as notes.
 #   "Run workflow" button    -> builds only; files are attached to the run as
 #                              artifacts, no release is made (a test build).
+#
+#   checks ─┬─► linux   (Debian 13 container) ─┬─► publish (tags only)
+#           └─► windows + android (Ubuntu)   ──┘
 #
 # Pre-release or latest comes from `prerelease` under [package.metadata] in
 # src-tauri/Cargo.toml. Details: Docs.md, "Releases".
@@ -17,19 +20,24 @@ on:
 permissions:
   contents: write   # create releases and upload their files
 
-jobs:
-  build:
-    # The AppImage runs on distros at least as new as the builder's glibc,
-    # so an older Ubuntu reaches more systems (22.04: glibc 2.35).
-    runs-on: ubuntu-22.04
-    timeout-minutes: 120
-    env:
-      IS_TAG: ${{ github.ref_type == 'tag' }}
+defaults:
+  run:
+    shell: bash
 
+env:
+  IS_TAG: ${{ github.ref_type == 'tag' }}
+
+jobs:
+  # ---------------------------------------------------------------- checks
+  # Seconds, before any long build: version, pre-release flag, release notes.
+  checks:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
     steps:
       - uses: actions/checkout@v4
 
-      # ------------------------------------------------ checks (fail fast, before the long build)
       - name: Read version, pre-release flag and release notes
         id: meta
         run: |
@@ -66,6 +74,64 @@ jobs:
           echo "version=$version" >>"$GITHUB_OUTPUT"
           echo "prerelease=$prerelease" >>"$GITHUB_OUTPUT"
 
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-notes
+          path: release-notes.md
+
+  # ---------------------------------------------------------------- Linux
+  # Debian 13, like local builds: the AppImage bundles the builder's WebKitGTK
+  # and GTK, and Ubuntu 22.04's older ones failed on NVIDIA + Wayland
+  # ("Error 71 (Protocol error) dispatching to Wayland display"). Runs on
+  # distros with glibc 2.41 or newer.
+  linux:
+    needs: checks
+    runs-on: ubuntu-24.04
+    container: debian:13
+    timeout-minutes: 90
+    steps:
+      # Before checkout: the container starts with almost nothing.
+      - name: Install system packages
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            ca-certificates git curl wget file xz-utils zstd \
+            libwebkit2gtk-4.1-dev build-essential pkg-config libxdo-dev \
+            libssl-dev libayatana-appindicator3-dev librsvg2-dev
+
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        run: |
+          curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
+          echo "$HOME/.cargo/bin" >>"$GITHUB_PATH"
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: tauri-cli@2
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Build the AppImage
+        run: ./build-linux.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: dist/*.AppImage
+          if-no-files-found: error
+
+  # ---------------------------------------------------------------- Windows + Android
+  # Ubuntu's runner image already has the Android SDK and Java.
+  windows-android:
+    needs: checks
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
       - name: Restore the Android signing key
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
@@ -82,7 +148,6 @@ jobs:
           keytool -list -keystore android-keystore/release.jks -storepass:env STOREPASS -alias switchboard >/dev/null \
             || { echo "::error::STOREPASSWORD doesn't open ANDROID_KEYSTORE_B64, or it has no 'switchboard' key"; exit 1; }
 
-      # ------------------------------------------------ build tools
       # Installed here without prompts, so setup-deps.sh never runs in CI
       # (it asks questions, and would make a NEW signing key if one were missing).
       - name: Free disk space
@@ -128,28 +193,42 @@ jobs:
         with:
           workspaces: src-tauri
 
-      # ------------------------------------------------ build
-      - name: Build all platforms
-        run: ./build-all.sh
+      - name: Build Windows
+        run: ./build-windows.sh
 
-      - name: List built files
-        run: ls -lh dist/
+      - name: Build Android
+        run: ./build-android.sh
 
-      # ------------------------------------------------ publish
-      - name: Upload test build
-        if: env.IS_TAG != 'true'
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
-          name: TheTimeVortex-SmartHome-${{ steps.meta.outputs.version }}-test
-          path: dist/*
+          name: windows-android
+          path: |
+            dist/*.exe
+            dist/*.apk
           if-no-files-found: error
 
+  # ---------------------------------------------------------------- publish
+  # Tags only. A manual run stops after the builds: its files are the
+  # "linux" and "windows-android" artifacts on the run's page.
+  publish:
+    if: github.ref_type == 'tag'
+    needs: [checks, linux, windows-android]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: List files
+        run: ls -lh dist/
+
       - name: Publish GitHub release
-        if: env.IS_TAG == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          PRERELEASE: ${{ steps.meta.outputs.prerelease }}
+          PRERELEASE: ${{ needs.checks.outputs.prerelease }}
         run: |
           if [[ "$PRERELEASE" == true ]]; then flag=--prerelease; else flag=--latest; fi
-          gh release create "$GITHUB_REF_NAME" dist/* \
+          mv dist/release-notes.md .
+          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" \
             --verify-tag --title "$GITHUB_REF_NAME" --notes-file release-notes.md "$flag"

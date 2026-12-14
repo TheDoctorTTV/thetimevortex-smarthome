@@ -328,13 +328,18 @@ is backward compatible, so the newer copy is safe on older hosts.
 
 ## Releases
 
-`.github/workflows/release.yml` runs `build-all.sh` on GitHub (Ubuntu 22.04)
-and publishes the three files.
+`.github/workflows/release.yml` builds the three files on GitHub and
+publishes them. Four jobs:
 
 ```
-push tag v<version>  ──► checks ──► build-all.sh ──► GitHub release
-"Run workflow"       ──► checks ──► build-all.sh ──► run artifacts (no release)
+checks ─┬─► linux            (debian:13 container, build-linux.sh)              ─┬─► publish
+        └─► windows-android  (Ubuntu runner, build-windows.sh + build-android.sh) ┘   (tags only)
 ```
+
+A tag push publishes the release; **Run workflow** stops after the builds and
+leaves the files as the run's `linux` and `windows-android` artifacts.
+A tag push uses the workflow file **in the tagged commit**, so a fix to the
+workflow needs a new commit and the tag moved onto it.
 
 **To release:**
 
@@ -362,8 +367,12 @@ Android refuses the APK as an update.
 new signing key. The workflow installs the same packages without prompts, and
 takes the Android versions from `build-common.sh`.
 
-**AppImage on Ubuntu 22.04:** glibc 2.35, so it runs on more distros than one
-built on a rolling distro.
+**AppImage on Debian 13, on purpose.** The AppImage bundles the build
+machine's WebKitGTK and GTK. Built on Ubuntu 22.04 (the first try, for its
+older glibc), it exited at once on NVIDIA + KDE Wayland with `Error 71
+(Protocol error) dispatching to Wayland display`, while Debian 13 builds work.
+Debian 13 is the baseline: the AppImage needs glibc 2.41 or newer. The job runs
+in a `debian:13` container and installs Rust itself (the container has none).
 
 ## Opening links
 
