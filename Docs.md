@@ -329,15 +329,30 @@ is backward compatible, so the newer copy is safe on older hosts.
 ## Releases
 
 `.github/workflows/release.yml` builds the three files on GitHub and
-publishes them. Four jobs:
+publishes them. Five jobs; the three builds run at the same time:
 
 ```
-checks ─┬─► linux            (debian:13 container, build-linux.sh)              ─┬─► publish
-        └─► windows-android  (Ubuntu runner, build-windows.sh + build-android.sh) ┘   (tags only)
+checks ─┬─► linux    (debian:13 container, build-linux.sh)   ─┐
+        ├─► windows  (Ubuntu 22.04 runner, build-windows.sh)  ├─► publish (tags only)
+        └─► android  (Ubuntu 22.04 runner, build-android.sh) ─┘
 ```
 
 A tag push publishes the release; **Run workflow** stops after the builds and
-leaves the files as the run's `linux` and `windows-android` artifacts.
+leaves the files as the run's `linux`, `windows` and `android` artifacts.
+Only the `android` job gets the signing-key secrets.
+
+**Caches** (Rust builds via `Swatinem/rust-cache`, and in `windows` the
+Microsoft CRT/SDK download of cargo-xwin, `XWIN_CACHE_DIR`, key
+`xwin-Linux-v1`): GitHub only lets a run restore caches saved on its own ref
+or on the default branch. A tag run's caches are saved under that tag, so the
+**next** tag can't use them. To keep them warm for releases, use **Run
+workflow** on `main` now and then: those caches are shared with every tag.
+Re-running the same tag does reuse its own caches.
+
+**Why only Linux is in Debian 13:** the AppImage bundles the build machine's
+libraries, so its build machine matters. The `.exe` (Windows SDK from
+cargo-xwin) and the `.apk` (Android NDK) don't depend on the build machine's
+libraries, and Ubuntu's runner image already has the Android SDK and Java.
 A tag push uses the workflow file **in the tagged commit**, so a fix to the
 workflow needs a new commit and the tag moved onto it.
 
@@ -432,6 +447,19 @@ window). It's in `main()` because Tauri generates its own `AppRun`.
   ProGuard rules). Deleting it and running init again loses them.
 - `proguard-mlkit.pro` keeps ML Kit's `ComponentRegistrar` constructors;
   without it the release build crashes on the first QR camera frame.
+- **APK version: written by `build-android.sh`.** Gradle takes the APK's
+  `versionName`/`versionCode` from `gen/android/app/tauri.properties`
+  (gitignored). The Tauri CLI only writes that file from `version` in
+  `tauri.conf.json`, which this project leaves out (Cargo.toml is the one
+  version), so `build-android.sh` writes it before every build:
+  `versionName` = the Cargo.toml version, `versionCode` = major × 1,000,000 +
+  minor × 1,000 + patch (Tauri's formula; `0.3.1-alpha2` → 3001).
+  Pre-releases of one version share a code, which Android accepts as an
+  update; a lower code is refused as a downgrade ("App not installed").
+  Before this, the CI build came out as `1.0` / 1, and local builds kept a
+  stale `0.3.0-alpha1` / 3000 from when `tauri.conf.json` still had a version.
+  This is only Android's package version (App info). The app's own version
+  (About, update checks) is `CARGO_PKG_VERSION` in Rust.
 
 ## System tray (Windows and Linux)
 

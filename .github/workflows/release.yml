@@ -5,8 +5,9 @@
 #   "Run workflow" button    -> builds only; files are attached to the run as
 #                              artifacts, no release is made (a test build).
 #
-#   checks ─┬─► linux   (Debian 13 container) ─┬─► publish (tags only)
-#           └─► windows + android (Ubuntu)   ──┘
+#   checks ─┬─► linux    (Debian 13 container) ─┐
+#           ├─► windows  (Ubuntu)               ├─► publish (tags only)
+#           └─► android  (Ubuntu)              ─┘
 #
 # Pre-release or latest comes from `prerelease` under [package.metadata] in
 # src-tauri/Cargo.toml. Details: Docs.md, "Releases".
@@ -123,12 +124,74 @@ jobs:
           path: dist/*.AppImage
           if-no-files-found: error
 
-  # ---------------------------------------------------------------- Windows + Android
-  # Ubuntu's runner image already has the Android SDK and Java.
-  windows-android:
+  # ---------------------------------------------------------------- Windows
+  # Cross-built from Linux with cargo-xwin. The .exe doesn't depend on the
+  # build machine's libraries, so Ubuntu's runner is fine here.
+  windows:
     needs: checks
     runs-on: ubuntu-22.04
-    timeout-minutes: 120
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      # Installed here without prompts, so setup-deps.sh never runs in CI.
+      - name: Install system packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev build-essential pkg-config curl wget file libxdo-dev \
+            libssl-dev libayatana-appindicator3-dev librsvg2-dev \
+            clang lld llvm
+          # cargo-xwin calls these by their plain names; some Ubuntu releases
+          # only ship them as /usr/lib/llvm-<n>/bin/<tool>.
+          for t in lld-link llvm-rc llvm-lib; do
+            command -v "$t" >/dev/null && continue
+            src=$(ls /usr/lib/llvm-*/bin/"$t" 2>/dev/null | sort -V | tail -1)
+            [[ -n "$src" ]] && sudo ln -s "$src" "/usr/local/bin/$t"
+          done
+
+      - name: Add Rust target
+        run: rustup target add x86_64-pc-windows-msvc
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: tauri-cli@2,cargo-xwin
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      # cargo-xwin downloads Microsoft's C runtime and Windows SDK headers
+      # (a few hundred MB, no progress shown) on first use; once it sat on
+      # "Downloading MSVC CRT..." for 8+ minutes. Kept between runs instead.
+      # XWIN_CACHE_DIR pins where it goes; ~/.cache/cargo-xwin is its default.
+      # Bump v1 to force a fresh download.
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ${{ runner.temp }}/xwin-cache
+            ~/.cache/cargo-xwin
+          key: xwin-${{ runner.os }}-v1
+
+      - name: Build Windows
+        env:
+          XWIN_CACHE_DIR: ${{ runner.temp }}/xwin-cache
+        run: ./build-windows.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: dist/*.exe
+          if-no-files-found: error
+
+  # ---------------------------------------------------------------- Android
+  # Ubuntu's runner image already has the Android SDK and Java. The APK
+  # doesn't depend on the build machine's libraries (the NDK brings its own).
+  # The only job that gets the signing key.
+  android:
+    needs: checks
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
 
@@ -148,25 +211,17 @@ jobs:
           keytool -list -keystore android-keystore/release.jks -storepass:env STOREPASS -alias switchboard >/dev/null \
             || { echo "::error::STOREPASSWORD doesn't open ANDROID_KEYSTORE_B64, or it has no 'switchboard' key"; exit 1; }
 
-      # Installed here without prompts, so setup-deps.sh never runs in CI
-      # (it asks questions, and would make a NEW signing key if one were missing).
       - name: Free disk space
         run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/share/boost
 
+      # Installed here without prompts, so setup-deps.sh never runs in CI
+      # (it asks questions, and would make a NEW signing key if one were missing).
       - name: Install system packages
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             libwebkit2gtk-4.1-dev build-essential pkg-config curl wget file libxdo-dev \
-            libssl-dev libayatana-appindicator3-dev librsvg2-dev \
-            clang lld llvm
-          # cargo-xwin calls these by their plain names; some Ubuntu releases
-          # only ship them as /usr/lib/llvm-<n>/bin/<tool>.
-          for t in lld-link llvm-rc llvm-lib; do
-            command -v "$t" >/dev/null && continue
-            src=$(ls /usr/lib/llvm-*/bin/"$t" 2>/dev/null | sort -V | tail -1)
-            [[ -n "$src" ]] && sudo ln -s "$src" "/usr/local/bin/$t"
-          done
+            libssl-dev libayatana-appindicator3-dev librsvg2-dev
 
       - uses: actions/setup-java@v4
         with:
@@ -181,38 +236,31 @@ jobs:
           "$sdkmanager" "platforms;$PLATFORM" "build-tools;$BUILD_TOOLS" "platform-tools" "ndk;$NDK_VERSION" >/dev/null
 
       - name: Add Rust targets
-        run: |
-          rustup target add x86_64-pc-windows-msvc \
-            aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+        run: rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
 
       - uses: taiki-e/install-action@v2
         with:
-          tool: tauri-cli@2,cargo-xwin
+          tool: tauri-cli@2
 
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
-
-      - name: Build Windows
-        run: ./build-windows.sh
 
       - name: Build Android
         run: ./build-android.sh
 
       - uses: actions/upload-artifact@v4
         with:
-          name: windows-android
-          path: |
-            dist/*.exe
-            dist/*.apk
+          name: android
+          path: dist/*.apk
           if-no-files-found: error
 
   # ---------------------------------------------------------------- publish
   # Tags only. A manual run stops after the builds: its files are the
-  # "linux" and "windows-android" artifacts on the run's page.
+  # "linux", "windows" and "android" artifacts on the run's page.
   publish:
     if: github.ref_type == 'tag'
-    needs: [checks, linux, windows-android]
+    needs: [checks, linux, windows, android]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/download-artifact@v4

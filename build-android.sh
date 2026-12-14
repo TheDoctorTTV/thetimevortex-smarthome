@@ -9,7 +9,20 @@ find_java || fail "JDK 21 not found. Run ./setup-deps.sh android"
 export PATH="$JAVA_HOME/bin:$PATH"
 BT="$ANDROID_HOME/build-tools/$BUILD_TOOLS"
 
-say "Building TheTimeVortex SmartHome $VERSION for Android…"
+# ---------------------------------------------------------------- version
+# Gradle reads the APK's versionName/versionCode from tauri.properties. The
+# Tauri CLI only writes that file from "version" in tauri.conf.json, which
+# this project leaves out (Cargo.toml is the one version), and the file is
+# gitignored. Without this, CI builds came out as version "1.0", code 1, and
+# Android refused them as a downgrade ("App not installed").
+# versionCode uses Tauri's own formula; pre-releases of one version share it.
+IFS=. read -r major minor patch <<<"${VERSION%%[-+]*}"
+code=$((major * 1000000 + minor * 1000 + patch))
+props=src-tauri/gen/android/app/tauri.properties
+printf '%s\n' "# Written by build-android.sh from src-tauri/Cargo.toml" \
+  "tauri.android.versionName=$VERSION" "tauri.android.versionCode=$code" >"$props"
+
+say "Building TheTimeVortex SmartHome $VERSION (versionCode $code) for Android…"
 cargo tauri android build --apk --target aarch64 armv7 x86_64
 
 # ---------------------------------------------------------------- sign
