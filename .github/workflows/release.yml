@@ -11,6 +11,11 @@
 #
 # Pre-release or latest comes from `prerelease` under [package.metadata] in
 # src-tauri/Cargo.toml. Details: Docs.md, "Releases".
+#
+# Caches (Rust builds, cargo-xwin's Microsoft download) are restored on every
+# run but only saved on main: a tag run's cache can't be read by the next tag
+# (GitHub scopes caches to their ref, plus the default branch), and saving it
+# cost about a minute per job. "Run workflow" on main keeps them warm.
 name: Release
 
 on:
@@ -114,6 +119,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+          save-if: ${{ github.ref == 'refs/heads/main' }}   # see "Caches" at the top
 
       - name: Build the AppImage
         run: ./build-linux.sh
@@ -160,13 +166,15 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+          save-if: ${{ github.ref == 'refs/heads/main' }}   # see "Caches" at the top
 
       # cargo-xwin downloads Microsoft's C runtime and Windows SDK headers
       # (a few hundred MB, no progress shown) on first use; once it sat on
       # "Downloading MSVC CRT..." for 8+ minutes. Kept between runs instead.
       # XWIN_CACHE_DIR pins where it goes; ~/.cache/cargo-xwin is its default.
       # Bump v1 to force a fresh download.
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
+        id: xwin-cache
         with:
           path: |
             ${{ runner.temp }}/xwin-cache
@@ -177,6 +185,14 @@ jobs:
         env:
           XWIN_CACHE_DIR: ${{ runner.temp }}/xwin-cache
         run: ./build-windows.sh
+
+      - uses: actions/cache/save@v4
+        if: github.ref == 'refs/heads/main' && steps.xwin-cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ${{ runner.temp }}/xwin-cache
+            ~/.cache/cargo-xwin
+          key: xwin-${{ runner.os }}-v1
 
       - uses: actions/upload-artifact@v4
         with:
@@ -245,6 +261,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+          save-if: ${{ github.ref == 'refs/heads/main' }}   # see "Caches" at the top
 
       - name: Build Android
         run: ./build-android.sh

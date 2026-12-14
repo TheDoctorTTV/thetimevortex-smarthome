@@ -343,11 +343,13 @@ Only the `android` job gets the signing-key secrets.
 
 **Caches** (Rust builds via `Swatinem/rust-cache`, and in `windows` the
 Microsoft CRT/SDK download of cargo-xwin, `XWIN_CACHE_DIR`, key
-`xwin-Linux-v1`): GitHub only lets a run restore caches saved on its own ref
-or on the default branch. A tag run's caches are saved under that tag, so the
-**next** tag can't use them. To keep them warm for releases, use **Run
-workflow** on `main` now and then: those caches are shared with every tag.
-Re-running the same tag does reuse its own caches.
+`xwin-Linux-v1`; bump `v1` to force a fresh download): restored on every run,
+**saved only on `main`** (`save-if` / `actions/cache/save` with an `if`).
+GitHub only lets a run restore caches saved on its own ref or on the default
+branch, so a cache saved by a tag run would only help re-runs of that same
+tag, and saving one took about a minute per job. Use **Run workflow** on
+`main` now and then to keep the caches warm for releases. (The Microsoft
+download alone took 4.5 minutes uncached, and once stalled past 13.)
 
 **Why only Linux is in Debian 13:** the AppImage bundles the build machine's
 libraries, so its build machine matters. The `.exe` (Windows SDK from
