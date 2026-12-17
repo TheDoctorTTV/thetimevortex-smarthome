@@ -1,7 +1,4 @@
 # TODO
 
-- [x] Improve UI
-- [x] Allow lights to be grouped together
-- [x] Drag items to reorder in edit mode (like the links on TheTimeVortex website's editor page)
-- [x] Auto color temperature for lights based on time of day
-- [x] Replace the light color picker with a more modern one
+- [ ] IOS Support (IOS 15 and up)
+- [ ] Self hosted server for remote controlling smart devices (Read SERVER-PLAN.md)

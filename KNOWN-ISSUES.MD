@@ -1,0 +1,3 @@
+- Tab selection sometimes appear in the far top left
+- Can't swipe on the whole page to swipe between tabs, can only swipe over the devices blocks, not over the blank area.
+- Tabs are cut off abruptly when going off screen, should be faded.
